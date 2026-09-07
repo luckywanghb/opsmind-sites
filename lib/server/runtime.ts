@@ -1,0 +1,339 @@
+import {
+  DeepSeekProvider,
+  ModelGateway,
+  ModelInvocationError,
+  defaultRoutes,
+} from '@/lib/agent/model';
+import { runAgentWithTrace } from '@/lib/agent/graph';
+import { ToolRegistry } from '@/lib/agent/tools';
+import {
+  createInitialState,
+  type ActionDecisionOutput,
+  type ConversationStatus,
+  type GroundedTerminalMode,
+  type IdentityState,
+  type JsonObject,
+  type OpsAgentState,
+  type OwnerIdentity,
+  type RecentCheckpoint,
+  type RequestUnderstandingOutput,
+  type RunRecord,
+  type RunStepRecord,
+  type SafeSourceContext,
+  type TraceStep,
+} from '@/lib/agent/types';
+import {
+  type ConversationLease,
+  type ConversationRepository,
+  type RunRepository,
+} from '@/lib/server/persistence/contracts';
+import type { ChatInput } from './api';
+
+export interface SiteEnvironment {
+  DEEPSEEK_API_KEY?: string;
+  DEEPSEEK_BASE_URL?: string;
+  OPSMIND_CHEAP_MODEL?: string;
+  OPSMIND_STRONG_MODEL?: string;
+  DEEPSEEK_REASONING_EFFORT?: string;
+  DEEPSEEK_TIMEOUT_SECONDS?: string | number;
+  OPSMIND_BUILD_SHA?: string;
+  OPSMIND_APP_VERSION?: string;
+  [key: string]: unknown;
+}
+
+export interface SiteRepositories {
+  conversations: ConversationRepository;
+  runs: RunRepository;
+}
+
+export interface SiteRuntime {
+  gateway: ModelGateway;
+  toolRegistry: ToolRegistry;
+  repositories: SiteRepositories;
+  environment: SiteEnvironment;
+}
+
+export function buildProductionGateway(environment: SiteEnvironment): ModelGateway {
+  if (typeof environment.DEEPSEEK_API_KEY !== 'string' || !environment.DEEPSEEK_API_KEY.trim()) {
+    throw new ModelInvocationError('DeepSeek model provider is not configured');
+  }
+  const provider = new DeepSeekProvider({
+    apiKey: environment.DEEPSEEK_API_KEY,
+    baseUrl: typeof environment.DEEPSEEK_BASE_URL === 'string' ? environment.DEEPSEEK_BASE_URL : undefined,
+    cheapModel: typeof environment.OPSMIND_CHEAP_MODEL === 'string' ? environment.OPSMIND_CHEAP_MODEL : undefined,
+    strongModel: typeof environment.OPSMIND_STRONG_MODEL === 'string' ? environment.OPSMIND_STRONG_MODEL : undefined,
+    reasoningEffort: typeof environment.DEEPSEEK_REASONING_EFFORT === 'string' ? environment.DEEPSEEK_REASONING_EFFORT : undefined,
+    timeoutSeconds: typeof environment.DEEPSEEK_TIMEOUT_SECONDS === 'number' ? environment.DEEPSEEK_TIMEOUT_SECONDS : typeof environment.DEEPSEEK_TIMEOUT_SECONDS === 'string' ? Number(environment.DEEPSEEK_TIMEOUT_SECONDS) : undefined,
+  });
+  const routes = defaultRoutes();
+  routes.CHEAP.model = typeof environment.OPSMIND_CHEAP_MODEL === 'string' && environment.OPSMIND_CHEAP_MODEL.trim() ? environment.OPSMIND_CHEAP_MODEL : routes.CHEAP.model;
+  routes.STRONG.model = typeof environment.OPSMIND_STRONG_MODEL === 'string' && environment.OPSMIND_STRONG_MODEL.trim() ? environment.OPSMIND_STRONG_MODEL : routes.STRONG.model;
+  routes.FALLBACK.model = routes.CHEAP.model;
+  return new ModelGateway({ routes, providers: { deepseek: provider } });
+}
+
+export function buildSiteRuntime(environment: SiteEnvironment, repositories: SiteRepositories): SiteRuntime {
+  return {
+    gateway: buildProductionGateway(environment),
+    toolRegistry: new ToolRegistry(),
+    repositories,
+    environment,
+  };
+}
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+function durationMs(startedAt: string): number {
+  const value = Date.parse(startedAt);
+  return Number.isFinite(value) ? Math.max(0, Date.now() - value) : 0;
+}
+
+function errorCode(error: unknown): string {
+  const candidate = error as { code?: unknown };
+  if (typeof candidate.code === 'string' && /^[A-Z][A-Z0-9_]{1,127}$/.test(candidate.code)) return candidate.code;
+  if (error instanceof SyntaxError) return 'REQUEST_VALIDATION_FAILED';
+  return 'INTERNAL_SERVER_ERROR';
+}
+
+function safeSteps(error: unknown): RunStepRecord[] {
+  return [{ sequence: 0, node: 'agent_runtime', task: 'ACTION_DECISION', profile: 'HARNESS', status: 'failed', summary: errorCode(error) }];
+}
+
+function effectiveIdentity(owner: OwnerIdentity, input: ChatInput): { identity: IdentityState; safeSourceContext: SafeSourceContext; siteId: string | null } {
+  const requestedSite = input.sourceContext.site_id;
+  const siteId = typeof requestedSite === 'string' && requestedSite.trim() ? requestedSite.trim() : null;
+  const sourceContext: JsonObject = { channel: input.sourceContext.channel ?? 'web-demo', user_id: owner.userId };
+  if (siteId) sourceContext.site_id = siteId;
+  return {
+    identity: { userId: owner.userId, siteId, department: null, roles: [], sourceContext },
+    safeSourceContext: { channel: typeof sourceContext.channel === 'string' ? sourceContext.channel : null, userId: owner.userId, siteId },
+    siteId,
+  };
+}
+
+function terminalStatus(state: OpsAgentState): string {
+  switch (state.task.status) {
+    case 'WAITING_USER': return 'waiting_user';
+    case 'TRANSFERRED': return 'transferred';
+    case 'RESOLVED': return 'completed';
+    case 'CLOSED': return 'closed';
+    default: return 'decision_ready';
+  }
+}
+
+function conversationStatus(state: OpsAgentState): ConversationStatus {
+  switch (state.task.status) {
+    case 'WAITING_USER': return 'WAITING_USER';
+    case 'TRANSFERRED': return 'TRANSFERRED';
+    case 'RESOLVED': return 'RESOLVED';
+    case 'CLOSED': return 'CLOSED';
+    default: return 'ACTIVE';
+  }
+}
+
+function previousResolution(state: OpsAgentState): 'UNKNOWN' | 'UNRESOLVED' | 'PARTIALLY_RESOLVED' | 'RESOLVED' {
+  if (state.task.status === 'RESOLVED' || state.task.status === 'CLOSED') return 'RESOLVED';
+  if (state.task.status === 'TRANSFERRED') return 'PARTIALLY_RESOLVED';
+  if (state.conversation.previousResolutionStatus !== 'UNKNOWN') return state.conversation.previousResolutionStatus;
+  return 'UNRESOLVED';
+}
+
+function scalarEntities(value: JsonObject): Record<string, string | number | boolean> {
+  const result: Record<string, string | number | boolean> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if ((typeof item === 'string' && item.trim() && item.length <= 512) || (typeof item === 'number' && Number.isFinite(item)) || typeof item === 'boolean') result[key.slice(0, 256)] = item as string | number | boolean;
+  }
+  return result;
+}
+
+export function checkpointFromState(state: OpsAgentState, lease: ConversationLease): RecentCheckpoint {
+  const summaryParts = [state.understanding.primaryIntent, state.understanding.requestType, state.understanding.symptom].filter((item): item is string => Boolean(item));
+  return {
+    threadId: lease.threadId,
+    revision: lease.revision + 1,
+    originalQuery: state.conversation.originalQuery.slice(0, 8_000),
+    previousResolutionStatus: previousResolution(state),
+    siteId: state.identity.siteId,
+    taskObjective: state.task.objective ? state.task.objective.slice(0, 2_000) : null,
+    taskConstraints: state.task.constraints.slice(-20),
+    confirmedFacts: state.facts.confirmed.slice(-20),
+    unresolvedQuestions: state.facts.unresolvedQuestions.slice(-20),
+    understandingSummary: summaryParts.join(' / ').slice(0, 2_000),
+    importantEntities: { ...state.conversation.importantEntities, ...scalarEntities(state.understanding.entities) },
+    lastAssistantMessage: state.conversation.lastAssistantMessage ? state.conversation.lastAssistantMessage.slice(-2_000) : null,
+    latestRunId: lease.runId,
+    updatedAt: now(),
+  };
+}
+
+function baseRun(owner: OwnerIdentity, input: ChatInput, requestId: string, runId: string, threadId: string, sourceContext: SafeSourceContext, startedAt: string): RunRecord {
+  return {
+    runId,
+    requestId,
+    threadId,
+    ownerUserId: owner.userId,
+    lifecycleStatus: 'STARTED',
+    agentTerminalStatus: null,
+    inputMessage: input.message,
+    sourceContext,
+    understanding: null,
+    decision: null,
+    finalReply: null,
+    handoff: null,
+    steps: [],
+    evidence: [],
+    startedAt,
+    completedAt: null,
+    durationMs: null,
+    errorCode: null,
+    runtimeMetadata: { app_version: 'opsmind-sites-mvp1', build_sha: 'unknown', cheap_profile: 'deepseek', strong_profile: 'deepseek', fallback_profile: 'deepseek' },
+  };
+}
+
+function publicResponse(result: { state: OpsAgentState; trace: RunStepRecord[] }, requestId: string, runId: string, threadId: string): Record<string, unknown> {
+  const state = result.state;
+  const understanding: RequestUnderstandingOutput = {
+    primaryIntent: state.understanding.primaryIntent ?? 'OTHER',
+    requestType: state.understanding.requestType ?? 'OTHER',
+    symptom: state.understanding.symptom,
+    entities: state.understanding.entities,
+    riskSignal: state.understanding.riskSignal,
+    uncertainty: state.understanding.uncertainty,
+  };
+  const decision: ActionDecisionOutput = {
+    action: state.decision.action ?? 'END_CONVERSATION',
+    goal: state.decision.goal ?? 'complete bounded run',
+    rationale: state.decision.rationale ?? 'bounded harness outcome',
+  };
+  return {
+    request_id: requestId,
+    run_id: runId,
+    thread_id: threadId,
+    status: terminalStatus(state),
+    final_status: state.task.status,
+    understanding: { primary_intent: understanding.primaryIntent, request_type: understanding.requestType, symptom: understanding.symptom, entities: understanding.entities, risk_signal: understanding.riskSignal, uncertainty: understanding.uncertainty },
+    decision: { action: decision.action, goal: decision.goal, rationale: decision.rationale },
+    trace: result.trace,
+    final_reply: state.response.message,
+    evidence: state.evidence.items.map((item) => ({ evidence_id: item.evidenceId, source: item.source, summary: item.summary, key_fields: item.keyFields, metadata: item.metadata, artifact_ref: item.artifactRef, timestamp: item.timestamp })),
+    handoff: state.handoff.required || state.handoff.summary ? { required: state.handoff.required, summary: state.handoff.summary } : null,
+  };
+}
+
+function runSteps(trace: RunStepRecord[]): RunStepRecord[] {
+  return trace.map((step, index) => ({ ...step, sequence: index, summary: step.summary.slice(0, 500) }));
+}
+
+function mapPersistenceError(error: unknown, runId: string | null): Error {
+  const code = errorCode(error);
+  if (code === 'CONVERSATION_CONFLICT' || code === 'CONVERSATION_IDENTITY_CONFLICT') {
+    const result = new Error(code);
+    Object.assign(result, { status: 409, code, runId });
+    return result;
+  }
+  if (code === 'CONVERSATION_NOT_FOUND') {
+    const result = new Error(code);
+    Object.assign(result, { status: 404, code, runId });
+    return result;
+  }
+  const result = new Error(code);
+  const safeCode = code.startsWith('CONVERSATION_') || code.startsWith('RUN_')
+    ? code
+    : 'RUN_PERSISTENCE_UNAVAILABLE';
+  Object.assign(result, { status: 503, code: safeCode, runId });
+  return result;
+}
+
+export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, input: ChatInput, requestId: string, runId: string, threadId: string): Promise<Record<string, unknown>> {
+  const initialIdentity = effectiveIdentity(owner, input);
+  let identity = initialIdentity.identity;
+  let safeSourceContext = initialIdentity.safeSourceContext;
+  const siteId = initialIdentity.siteId;
+  const startedAt = now();
+  let run = baseRun(owner, input, requestId, runId, threadId, safeSourceContext, startedAt);
+  try {
+    await runtime.repositories.runs.createStarted(run);
+  } catch (error) {
+    throw mapPersistenceError(error, runId);
+  }
+  let lease: ConversationLease;
+  try {
+    lease = await runtime.repositories.conversations.beginRun({ threadId, userId: owner.userId, siteId, message: input.message, requestId, runId, recentTurnLimit: 6 });
+  } catch (error) {
+    const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error) };
+    try { await runtime.repositories.runs.finalizeFailed({ run: failed }); } catch (persistenceError) { throw mapPersistenceError(persistenceError, runId); }
+    throw mapPersistenceError(error, runId);
+  }
+  // An omitted site scope inherits the typed checkpoint scope.  The client
+  // cannot inject that scope; it is restored only after the owner-scoped lease
+  // has been acquired from D1.
+  if (!siteId && lease.context.checkpoint?.siteId) {
+    const restored = effectiveIdentity(owner, {
+      ...input,
+      sourceContext: { ...input.sourceContext, site_id: lease.context.checkpoint.siteId },
+    });
+    identity = restored.identity;
+    safeSourceContext = restored.safeSourceContext;
+    run = { ...run, sourceContext: safeSourceContext };
+  }
+  let result: { state: OpsAgentState; trace: TraceStep[] };
+  try {
+    const state = createInitialState({ threadId, message: input.message, identity, context: lease.context });
+    result = await runAgentWithTrace(state, runtime.gateway, runtime.toolRegistry);
+  } catch (error) {
+    const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error) };
+    try { await runtime.repositories.runs.finalizeFailed({ run: failed }); } catch (persistenceError) { throw mapPersistenceError(persistenceError, runId); }
+    try { await runtime.repositories.conversations.failRun(lease); } catch (persistenceError) { throw mapPersistenceError(persistenceError, runId); }
+    const mapped = new Error(errorCode(error));
+    Object.assign(mapped, { status: errorCode(error).startsWith('MODEL_') ? 502 : 500, code: errorCode(error), runId });
+    throw mapped;
+  }
+  const response = publicResponse({ state: result.state, trace: runSteps(result.trace) }, requestId, runId, threadId);
+  const succeeded: RunRecord = {
+    ...run,
+    lifecycleStatus: 'SUCCEEDED',
+    agentTerminalStatus: terminalStatus(result.state),
+    understanding: {
+      primaryIntent: result.state.understanding.primaryIntent ?? 'OTHER',
+      requestType: result.state.understanding.requestType ?? 'OTHER',
+      symptom: result.state.understanding.symptom,
+      entities: result.state.understanding.entities,
+      riskSignal: result.state.understanding.riskSignal,
+      uncertainty: result.state.understanding.uncertainty,
+    },
+    decision: {
+      action: result.state.decision.action ?? 'END_CONVERSATION',
+      goal: result.state.decision.goal ?? 'complete bounded run',
+      rationale: result.state.decision.rationale ?? 'bounded harness outcome',
+    },
+    finalReply: result.state.response.message,
+    handoff: result.state.handoff,
+    steps: runSteps(result.trace),
+    evidence: result.state.evidence.items,
+    completedAt: now(),
+    durationMs: durationMs(startedAt),
+    runtimeMetadata: {
+      ...run.runtimeMetadata,
+      build_sha: typeof runtime.environment.OPSMIND_BUILD_SHA === 'string' ? runtime.environment.OPSMIND_BUILD_SHA : 'unknown',
+      app_version: typeof runtime.environment.OPSMIND_APP_VERSION === 'string' ? runtime.environment.OPSMIND_APP_VERSION : 'opsmind-sites-mvp1',
+    },
+  };
+  try {
+    await runtime.repositories.runs.finalizeSucceeded({ run: succeeded });
+  } catch (error) {
+    try { await runtime.repositories.conversations.failRun(lease); } catch { /* preserve original terminal persistence error */ }
+    throw mapPersistenceError(error, runId);
+  }
+  try {
+    const checkpoint = checkpointFromState(result.state, lease);
+    await runtime.repositories.conversations.completeRun(lease, { assistantContent: result.state.response.message?.trim() ? result.state.response.message : null, checkpoint, status: conversationStatus(result.state), previousResolutionStatus: checkpoint.previousResolutionStatus });
+  } catch (error) {
+    try { await runtime.repositories.conversations.failRun(lease); } catch { /* the guarded completion may already have committed */ }
+    throw mapPersistenceError(error, runId);
+  }
+  return response;
+}
+
+export type { GroundedTerminalMode };

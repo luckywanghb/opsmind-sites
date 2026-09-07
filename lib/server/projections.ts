@@ -1,0 +1,157 @@
+import type {
+  EvidenceItem,
+  RecentCheckpoint,
+  RunRecord,
+} from '@/lib/agent/types';
+import type {
+  ConversationThreadDetail,
+  ConversationThreadRecord,
+  ConversationTurnRecord,
+  RunRecordSummary,
+} from './persistence/contracts';
+
+function evidence(item: EvidenceItem): Record<string, unknown> {
+  return {
+    evidence_id: item.evidenceId,
+    source: item.source,
+    summary: item.summary,
+    key_fields: item.keyFields,
+    metadata: item.metadata,
+    artifact_ref: item.artifactRef,
+    timestamp: item.timestamp,
+  };
+}
+
+function checkpoint(
+  value: RecentCheckpoint | null,
+): Record<string, unknown> | null {
+  if (!value) return null;
+  return {
+    thread_id: value.threadId,
+    revision: value.revision,
+    original_query: value.originalQuery,
+    previous_resolution_status: value.previousResolutionStatus,
+    site_id: value.siteId,
+    task_objective: value.taskObjective,
+    task_constraints: value.taskConstraints,
+    confirmed_facts: value.confirmedFacts,
+    unresolved_questions: value.unresolvedQuestions,
+    understanding_summary: value.understandingSummary,
+    important_entities: value.importantEntities,
+    last_assistant_message: value.lastAssistantMessage,
+    latest_run_id: value.latestRunId,
+    updated_at: value.updatedAt,
+  };
+}
+
+export function publicThread(
+  value: ConversationThreadRecord,
+): Record<string, unknown> {
+  return {
+    thread_id: value.threadId,
+    owner_user_id: value.ownerUserId,
+    created_at: value.createdAt,
+    updated_at: value.updatedAt,
+    status: value.status,
+    original_query: value.originalQuery,
+    previous_resolution_status: value.previousResolutionStatus,
+    latest_run_id: value.latestRunId,
+    turn_count: value.turnCount,
+    revision: value.revision,
+    active_run_id: value.activeRunId,
+  };
+}
+
+export function publicTurn(
+  value: ConversationTurnRecord,
+): Record<string, unknown> {
+  return {
+    turn_id: value.turnId,
+    thread_id: value.threadId,
+    sequence: value.sequence,
+    role: value.role,
+    content: value.content,
+    request_id: value.requestId,
+    run_id: value.runId,
+    created_at: value.createdAt,
+  };
+}
+
+export function publicThreadDetail(
+  value: ConversationThreadDetail,
+): Record<string, unknown> {
+  return {
+    thread: publicThread(value.thread),
+    turns: value.turns.map(publicTurn),
+    checkpoint: checkpoint(value.checkpoint),
+  };
+}
+
+export function publicRunSummary(
+  value: RunRecordSummary,
+): Record<string, unknown> {
+  return {
+    run_id: value.runId,
+    request_id: value.requestId,
+    thread_id: value.threadId,
+    owner_user_id: value.ownerUserId,
+    lifecycle_status: value.lifecycleStatus,
+    agent_terminal_status: value.agentTerminalStatus,
+    started_at: value.startedAt,
+    completed_at: value.completedAt,
+    duration_ms: value.durationMs,
+    error_code: value.errorCode,
+  };
+}
+
+export function publicRun(value: RunRecord): Record<string, unknown> {
+  return {
+    run_id: value.runId,
+    request_id: value.requestId,
+    thread_id: value.threadId,
+    owner_user_id: value.ownerUserId,
+    lifecycle_status: value.lifecycleStatus,
+    agent_terminal_status: value.agentTerminalStatus,
+    input_message: value.inputMessage,
+    source_context: {
+      channel: value.sourceContext.channel,
+      user_id: value.sourceContext.userId,
+      site_id: value.sourceContext.siteId,
+    },
+    understanding: value.understanding
+      ? {
+          primary_intent: value.understanding.primaryIntent,
+          request_type: value.understanding.requestType,
+          symptom: value.understanding.symptom,
+          entities: value.understanding.entities,
+          risk_signal: value.understanding.riskSignal,
+          uncertainty: value.understanding.uncertainty,
+        }
+      : null,
+    decision: value.decision
+      ? {
+          action: value.decision.action,
+          goal: value.decision.goal,
+          rationale: value.decision.rationale,
+        }
+      : null,
+    final_reply: value.finalReply,
+    handoff: value.handoff
+      ? { required: value.handoff.required, summary: value.handoff.summary }
+      : null,
+    steps: value.steps.map((step) => ({
+      sequence: step.sequence,
+      node: step.node,
+      task: step.task,
+      profile: step.profile,
+      status: step.status,
+      summary: step.summary,
+    })),
+    evidence: value.evidence.map(evidence),
+    started_at: value.startedAt,
+    completed_at: value.completedAt,
+    duration_ms: value.durationMs,
+    error_code: value.errorCode,
+    runtime_metadata: value.runtimeMetadata,
+  };
+}

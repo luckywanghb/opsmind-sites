@@ -1,0 +1,575 @@
+/**
+ * Provider-neutral OpsMind contracts.
+ *
+ * This file intentionally contains plain TypeScript values rather than SDK
+ * or database models.  The graph, tools, and persistence adapters all share
+ * these bounded shapes, while public route handlers expose only projections
+ * of them.
+ */
+
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
+export type JsonObject = { [key: string]: JsonValue };
+
+export const MAX_MESSAGE_LENGTH = 8_000;
+export const MAX_THREAD_ID_LENGTH = 128;
+export const MAX_SOURCE_CONTEXT_LENGTH = 512;
+export const RECENT_TURN_LIMIT = 6;
+export const MAX_EVIDENCE_ITEMS = 50;
+export const MAX_EVIDENCE_BYTES = 64 * 1024;
+export const MAX_EVIDENCE_STRING_LENGTH = 2_000;
+export const MAX_LOOP_ROUNDS = 8;
+export const MAX_TOOL_CALLS = 12;
+export const MAX_RETRIES = 2;
+export const TOOL_TIMEOUT_SECONDS = 30;
+
+export const PRIMARY_INTENTS = [
+  'SYSTEM_OPERATION',
+  'BUSINESS_RULE',
+  'ACCESS_ISSUE',
+  'WORKFLOW_ISSUE',
+  'DATA_ISSUE',
+  'OTHER',
+] as const;
+export type PrimaryIntent = (typeof PRIMARY_INTENTS)[number];
+
+export const REQUEST_TYPES = [
+  'HOW_TO',
+  'EXPLAIN',
+  'DIAGNOSE',
+  'CHECK_STATUS',
+  'EXECUTE_CHANGE',
+  'CONTINUE_CASE',
+  'CONFIRM_RESOLVED',
+  'OTHER',
+] as const;
+export type RequestType = (typeof REQUEST_TYPES)[number];
+
+export const RISK_SIGNALS = [
+  'NONE',
+  'PRIVILEGED_CHANGE',
+  'BROAD_OUTAGE',
+  'SECURITY_SUSPECTED',
+  'DESTRUCTIVE_OPERATION',
+] as const;
+export type RiskSignal = (typeof RISK_SIGNALS)[number];
+
+export const AGENT_ACTIONS = [
+  'ASK_USER',
+  'SEARCH',
+  'REPLY',
+  'TRANSFER_HUMAN',
+  'END_CONVERSATION',
+] as const;
+export type AgentAction = (typeof AGENT_ACTIONS)[number];
+
+export const TASK_STATUSES = [
+  'ACTIVE',
+  'WAITING_USER',
+  'INVESTIGATING',
+  'READY_TO_REPLY',
+  'TRANSFERRED',
+  'RESOLVED',
+  'CLOSED',
+] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const RESOLUTION_STATUSES = [
+  'UNKNOWN',
+  'UNRESOLVED',
+  'PARTIALLY_RESOLVED',
+  'RESOLVED',
+] as const;
+export type ResolutionStatus = (typeof RESOLUTION_STATUSES)[number];
+
+export const CONVERSATION_STATUSES = [
+  'ACTIVE',
+  'WAITING_USER',
+  'RESOLVED',
+  'TRANSFERRED',
+  'CLOSED',
+] as const;
+export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
+
+export const MODEL_PROFILES = ['CHEAP', 'STRONG', 'FALLBACK'] as const;
+export type ModelProfile = (typeof MODEL_PROFILES)[number];
+
+export const MODEL_TASKS = [
+  'REQUEST_UNDERSTANDING',
+  'ACTION_DECISION',
+  'TOOL_SELECTION',
+  'TOOL_RESULT_REVIEW',
+  'CLARIFICATION',
+  'RESPONSE_GENERATION',
+  'HANDOFF_GENERATION',
+] as const;
+export type ModelTask = (typeof MODEL_TASKS)[number];
+
+export const TERMINAL_MODES = [
+  'REPLY',
+  'ASK_USER',
+  'TRANSFER_HUMAN',
+  'END_CONVERSATION',
+] as const;
+export type GroundedTerminalMode = (typeof TERMINAL_MODES)[number];
+
+export const PRESENTATION_INTENTS = [
+  'FACTS',
+  'FACT_SUMMARY',
+  'FACTS_WITH_LIMITATION',
+  'LIMITED_FACTS',
+  'NOT_FOUND',
+  'CLARIFICATION',
+  'HANDOFF',
+  'CLOSE',
+] as const;
+export type ResponsePresentationIntent = (typeof PRESENTATION_INTENTS)[number];
+
+export const GROUNDING_LIMITATIONS = [
+  'NONE',
+  'CAUSE_UNAVAILABLE',
+  'THRESHOLD_UNAVAILABLE',
+  'ENTITLEMENT_UNAVAILABLE',
+  'REMEDIATION_UNAVAILABLE',
+  'MATCH_UNAVAILABLE',
+  'SCOPE_UNAVAILABLE',
+  'EVIDENCE_INSUFFICIENT',
+  'MISSING_CAUSE',
+  'MISSING_THRESHOLD',
+] as const;
+export type GroundingLimitation = (typeof GROUNDING_LIMITATIONS)[number];
+
+export const CLARIFICATION_TARGETS = [
+  'GENERIC',
+  'IDENTIFIER',
+  'USER_ID',
+  'SYSTEM_ID',
+  'SITE',
+  'SCOPE',
+] as const;
+export type ClarificationTarget = (typeof CLARIFICATION_TARGETS)[number];
+
+export const RUN_LIFECYCLE_STATUSES = ['STARTED', 'SUCCEEDED', 'FAILED'] as const;
+export type RunLifecycleStatus = (typeof RUN_LIFECYCLE_STATUSES)[number];
+
+export const TOOL_RESULT_STATUSES = [
+  'found',
+  'not_found',
+  'insufficient_evidence',
+] as const;
+export type ToolResultStatus = (typeof TOOL_RESULT_STATUSES)[number];
+
+export const TOOL_MODES = ['READ_ONLY', 'WRITE'] as const;
+export type ToolMode = (typeof TOOL_MODES)[number];
+
+export type ConversationRole = 'USER' | 'ASSISTANT';
+
+export interface ConversationTurnContext {
+  role: ConversationRole;
+  content: string;
+}
+
+export interface IdentityState {
+  userId: string | null;
+  siteId: string | null;
+  department: string | null;
+  roles: string[];
+  sourceContext: JsonObject;
+}
+
+export interface ConversationState {
+  threadId: string;
+  originalQuery: string;
+  currentQuery: string;
+  summary: string;
+  previousResolutionStatus: ResolutionStatus;
+  recentTurns: ConversationTurnContext[];
+  importantEntities: Record<string, string | number | boolean>;
+  lastAssistantMessage: string | null;
+}
+
+export interface UnderstandingState {
+  primaryIntent: PrimaryIntent | null;
+  requestType: RequestType | null;
+  symptom: string | null;
+  entities: JsonObject;
+  riskSignal: RiskSignal;
+  uncertainty: string | null;
+}
+
+export interface TaskState {
+  objective: string | null;
+  status: TaskStatus;
+  constraints: string[];
+}
+
+export interface LoopState {
+  roundCount: number;
+  toolCallCount: number;
+  retryCount: number;
+  maxRounds: number;
+  maxToolCalls: number;
+  maxRetries: number;
+  toolTimeoutSeconds: number;
+}
+
+export interface FactsState {
+  confirmed: string[];
+  unresolvedQuestions: string[];
+}
+
+export interface EvidenceItem {
+  evidenceId: string | null;
+  source: string;
+  summary: string;
+  keyFields: JsonObject;
+  metadata: JsonObject;
+  artifactRef: string | null;
+  timestamp: string;
+}
+
+export interface EvidenceState {
+  items: EvidenceItem[];
+}
+
+export interface DecisionState {
+  action: AgentAction | null;
+  goal: string | null;
+  rationale: string | null;
+}
+
+export interface ToolState {
+  selectedTool: string | null;
+  arguments: JsonObject;
+  expectedResolution: string | null;
+  reviewSummary: string | null;
+  evidenceSufficient: boolean | null;
+  recommendedAction: AgentAction | null;
+  lastResultStatus: ToolResultStatus | null;
+  lastErrorCode: string | null;
+}
+
+export interface SafetyState {
+  capabilityMode: 'READ_ONLY';
+  blockedReason: string | null;
+}
+
+export interface HandoffState {
+  required: boolean;
+  summary: string | null;
+}
+
+export interface ResponseState {
+  message: string | null;
+  isFinal: boolean;
+}
+
+export interface OpsAgentState {
+  identity: IdentityState;
+  conversation: ConversationState;
+  understanding: UnderstandingState;
+  task: TaskState;
+  loop: LoopState;
+  facts: FactsState;
+  evidence: EvidenceState;
+  decision: DecisionState;
+  tool: ToolState;
+  safety: SafetyState;
+  handoff: HandoffState;
+  response: ResponseState;
+}
+
+export interface RequestUnderstandingOutput {
+  primaryIntent: PrimaryIntent;
+  requestType: RequestType;
+  symptom: string | null;
+  entities: JsonObject;
+  riskSignal: RiskSignal;
+  uncertainty: string | null;
+}
+
+export interface ActionDecisionOutput {
+  action: AgentAction;
+  goal: string;
+  rationale: string;
+}
+
+export interface ToolSelectionOutput {
+  selectedTool: string;
+  arguments: JsonObject;
+  expectedResolution: string;
+}
+
+export interface ToolResultReviewOutput {
+  evidenceSufficient: boolean;
+  summary: string;
+  confirmedFacts: string[];
+  unresolvedQuestions: string[];
+  recommendedAction: AgentAction;
+}
+
+export interface EvidenceReference {
+  evidenceId: string;
+  path: string;
+}
+
+export interface GroundedResponsePlanOutput {
+  terminalMode: GroundedTerminalMode;
+  presentationIntent: ResponsePresentationIntent;
+  evidenceReferences: EvidenceReference[];
+  limitation: GroundingLimitation;
+  clarificationTarget: ClarificationTarget;
+}
+
+export interface TraceStep {
+  sequence: number;
+  node: string;
+  task: ModelTask | 'HARNESS';
+  profile: ModelProfile | 'HARNESS';
+  status: 'completed' | 'failed' | 'blocked';
+  summary: string;
+}
+
+export interface AgentResult {
+  state: OpsAgentState;
+  trace: TraceStep[];
+}
+
+export interface ToolInvocationResult {
+  toolName: string;
+  status: 'completed' | 'failed' | 'blocked';
+  output: ToolResponse | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+}
+
+export interface ToolResponse {
+  result_status: ToolResultStatus;
+  message?: string;
+  [key: string]: JsonValue | undefined;
+}
+
+export interface ToolFieldPresentation {
+  label: string;
+  unit?: string;
+  valueKind: 'string' | 'number' | 'boolean' | 'array' | 'object';
+  semantic?: string;
+}
+
+export interface ToolSpec {
+  name: string;
+  description: string;
+  mode: ToolMode;
+  timeoutSeconds: number;
+  retryable: boolean;
+  fields: Record<string, ToolFieldPresentation>;
+}
+
+export interface ToolRegistration<Req extends JsonObject = JsonObject, Res extends ToolResponse = ToolResponse> {
+  spec: ToolSpec;
+  validateRequest(value: JsonObject): Req;
+  validateResponse(value: unknown): Res;
+  execute(request: Req): Promise<Res>;
+}
+
+export interface RecentCheckpoint {
+  threadId: string;
+  revision: number;
+  originalQuery: string;
+  previousResolutionStatus: ResolutionStatus;
+  siteId: string | null;
+  taskObjective: string | null;
+  taskConstraints: string[];
+  confirmedFacts: string[];
+  unresolvedQuestions: string[];
+  understandingSummary: string;
+  importantEntities: Record<string, string | number | boolean>;
+  lastAssistantMessage: string | null;
+  latestRunId: string | null;
+  updatedAt: string;
+}
+
+export interface ConversationContextSnapshot {
+  threadId: string;
+  checkpoint: RecentCheckpoint | null;
+  recentTurns: ConversationTurnContext[];
+}
+
+export interface OwnerIdentity {
+  userId: string;
+  email: string;
+  displayName: string;
+}
+
+export interface SafeSourceContext {
+  channel: string | null;
+  userId: string;
+  siteId: string | null;
+}
+
+export interface RunStepRecord {
+  sequence: number;
+  node: string;
+  task: ModelTask | 'HARNESS';
+  profile: ModelProfile | 'HARNESS';
+  status: 'completed' | 'failed' | 'blocked';
+  summary: string;
+}
+
+export interface RunRecord {
+  runId: string;
+  requestId: string;
+  threadId: string | null;
+  ownerUserId: string;
+  lifecycleStatus: RunLifecycleStatus;
+  agentTerminalStatus: string | null;
+  inputMessage: string;
+  sourceContext: SafeSourceContext;
+  understanding: RequestUnderstandingOutput | null;
+  decision: ActionDecisionOutput | null;
+  finalReply: string | null;
+  handoff: HandoffState | null;
+  steps: RunStepRecord[];
+  evidence: EvidenceItem[];
+  startedAt: string;
+  completedAt: string | null;
+  durationMs: number | null;
+  errorCode: string | null;
+  runtimeMetadata: Record<string, string>;
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isFiniteJson(value: unknown, depth = 0): value is JsonValue {
+  if (depth > 4) return false;
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return true;
+  }
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every((item) => isFiniteJson(item, depth + 1));
+  if (!isRecord(value)) return false;
+  return Object.keys(value).every(
+    (key) => key.length <= 256 && isFiniteJson(value[key], depth + 1),
+  );
+}
+
+export function jsonBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+}
+
+export function boundedText(value: unknown, max: number, field: string): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`${field} must be a non-blank string`);
+  }
+  if (value.length > max) throw new Error(`${field} exceeds its size limit`);
+  return value;
+}
+
+export function finiteObject(value: unknown, field: string): JsonObject {
+  if (!isRecord(value) || !isFiniteJson(value)) {
+    throw new Error(`${field} must be a finite JSON object`);
+  }
+  return value as JsonObject;
+}
+
+export function uniqueBoundedStrings(
+  values: unknown,
+  maxItems: number,
+  maxLength: number,
+  field: string,
+): string[] {
+  if (!Array.isArray(values) || values.length > maxItems) {
+    throw new Error(`${field} must be a bounded string array`);
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    const item = boundedText(value, maxLength, field);
+    if (!seen.has(item)) {
+      seen.add(item);
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+export function enumValue<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  field: string,
+): T {
+  if (typeof value !== 'string' || !allowed.includes(value as T)) {
+    throw new Error(`${field} has an unsupported value`);
+  }
+  return value as T;
+}
+
+export function createInitialState(input: {
+  threadId: string;
+  message: string;
+  identity: IdentityState;
+  context?: ConversationContextSnapshot | null;
+}): OpsAgentState {
+  const checkpoint = input.context?.checkpoint;
+  const recentTurns = (input.context?.recentTurns ?? []).slice(-RECENT_TURN_LIMIT);
+  const originalQuery = checkpoint?.originalQuery ?? input.message;
+  return {
+    identity: input.identity,
+    conversation: {
+      threadId: input.threadId,
+      originalQuery,
+      currentQuery: input.message,
+      summary: checkpoint?.understandingSummary ?? '',
+      previousResolutionStatus: checkpoint?.previousResolutionStatus ?? 'UNKNOWN',
+      recentTurns: recentTurns.map((turn) => ({
+        role: turn.role,
+        content: turn.content.slice(-2_000),
+      })),
+      importantEntities: checkpoint?.importantEntities ? { ...checkpoint.importantEntities } : {},
+      lastAssistantMessage: checkpoint?.lastAssistantMessage ?? null,
+    },
+    understanding: {
+      primaryIntent: null,
+      requestType: null,
+      symptom: null,
+      entities: {},
+      riskSignal: 'NONE',
+      uncertainty: null,
+    },
+    task: {
+      objective: checkpoint?.taskObjective ?? null,
+      status: 'ACTIVE',
+      constraints: [...(checkpoint?.taskConstraints ?? [])],
+    },
+    loop: {
+      roundCount: 0,
+      toolCallCount: 0,
+      retryCount: 0,
+      maxRounds: MAX_LOOP_ROUNDS,
+      maxToolCalls: MAX_TOOL_CALLS,
+      maxRetries: MAX_RETRIES,
+      toolTimeoutSeconds: TOOL_TIMEOUT_SECONDS,
+    },
+    facts: {
+      confirmed: [...(checkpoint?.confirmedFacts ?? [])],
+      unresolvedQuestions: [...(checkpoint?.unresolvedQuestions ?? [])],
+    },
+    evidence: { items: [] },
+    decision: { action: null, goal: null, rationale: null },
+    tool: {
+      selectedTool: null,
+      arguments: {},
+      expectedResolution: null,
+      reviewSummary: null,
+      evidenceSufficient: null,
+      recommendedAction: null,
+      lastResultStatus: null,
+      lastErrorCode: null,
+    },
+    safety: { capabilityMode: 'READ_ONLY', blockedReason: null },
+    handoff: { required: false, summary: null },
+    response: { message: null, isFinal: false },
+  };
+}
