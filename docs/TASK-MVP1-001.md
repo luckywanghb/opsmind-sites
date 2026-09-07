@@ -1,6 +1,6 @@
 # TASK-MVP1-001 — All-Sites launch foundation
 
-Status: IN_PROGRESS (migration contract and Worker graph probe complete; UI, runtime and D1 implementation in progress).
+Status: INDEPENDENT_TESTING (development scopes frozen at `0ca92d01bbeea8b0d093dfdbb11370edeb9430e5`; deployment and real model validation pending).
 
 ## Outcome
 Owner can access a private Sites-hosted OpsMind workspace and send free text through a real model-driven read-only loop with persisted, inspectable results. Sites owns frontend, runtime and D1; no external Python application server.
@@ -36,4 +36,4 @@ Owner can access a private Sites-hosted OpsMind workspace and send free text thr
 - User-confirmed substantive migration tradeoffs documented in ADR before claiming parity.
 
 ## Not yet accepted
-No end-to-end/model/independent test evidence yet. Registered Site remains unpublished. No promise that Python and D1/Worker semantics are identical until demonstrated.
+Development evidence: Worker graph probe passed; API/parity 20 cases passed; D1 storage 2 cases passed; typecheck and build passed. Independent Tester is now rerunning and extending verification in a fresh context. Real DeepSeek validation has not run because the key has not been configured. Registered Site remains unpublished. Do not report MVP1 complete until the release gates pass.

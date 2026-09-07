@@ -21,12 +21,18 @@ export interface D1ResultLike {
 export class D1BatchError extends PersistenceError {
   readonly constraintFailure: boolean;
   readonly casAssertionFailure: boolean;
+  readonly uniqueConstraintFailure: boolean;
 
-  constructor(constraintFailure = false, casAssertionFailure = false) {
+  constructor(
+    constraintFailure = false,
+    casAssertionFailure = false,
+    uniqueConstraintFailure = false,
+  ) {
     super('D1_BATCH_FAILED', 'D1 persistence batch failed');
     this.name = 'D1BatchError';
     this.constraintFailure = constraintFailure;
     this.casAssertionFailure = casAssertionFailure;
+    this.uniqueConstraintFailure = uniqueConstraintFailure;
   }
 }
 
@@ -69,18 +75,23 @@ export async function runD1Batch(
     throw new D1BatchError(
       isConstraintFailure(error),
       isCasAssertionFailure(error),
+      isUniqueConstraintFailure(error),
     );
   }
 }
 
 /**
- * Build one guarded INSERT ... SELECT for a bounded set of child rows.
- * Every row is selected through the same owner/run/lifecycle predicate.  A
- * caller follows the statement with `assertChangesSql`; if a CAS update did
- * not match, the assertion intentionally violates a NOT NULL constraint and
- * D1 rolls the whole batch back.
+ * Build one guarded INSERT ... SELECT for one child row.
+ *
+ * Worker D1's SQLite build accepts only five terms in a compound SELECT and
+ * only 100 bound variables in one statement.  A multi-row UNION ALL therefore
+ * fails at a small trace size, while a multi-row VALUES statement would hit
+ * the variable ceiling at the maximum accepted trace/evidence sizes.  Keep
+ * each guarded child write to one row and let callers put the statements, and
+ * their `changes()` assertions, into one D1 batch.  D1 then retains one
+ * transaction for the complete parent/child mutation.
  */
-export function guardedChildInsertSql(options: {
+export type GuardedChildInsertOptions = {
   table: 'run_steps' | 'evidence_records' | 'conversation_turns';
   columns: string[];
   rows: unknown[][];
@@ -91,9 +102,14 @@ export function guardedChildInsertSql(options: {
   activeRunId?: string;
   revision?: number;
   lifecycleStatus?: string;
-}): { sql: string; bindings: unknown[] } {
-  if (options.rows.length === 0)
-    throw new Error('guarded child insert needs a row');
+};
+
+export function guardedChildInsertSql(options: GuardedChildInsertOptions): {
+  sql: string;
+  bindings: unknown[];
+} {
+  if (options.rows.length !== 1)
+    throw new Error('guarded child insert needs exactly one row');
   const predicates = [
     `parent.${options.parentIdColumn} = ?`,
     `parent.${options.ownerColumn} = ?`,
@@ -111,22 +127,32 @@ export function guardedChildInsertSql(options: {
     predicates.push('parent.lifecycle_status = ?');
     predicateBindings.push(options.lifecycleStatus);
   }
-  const rowSelects: string[] = [];
-  const bindings: unknown[] = [];
-  for (const row of options.rows) {
-    if (row.length !== options.columns.length)
-      throw new Error('child row shape mismatch');
-    rowSelects.push(
-      `SELECT ${options.columns.map(() => '?').join(', ')}` +
-        ` FROM ${options.parentIdColumn === 'run_id' ? 'agent_runs' : 'conversation_threads'} parent` +
-        ` WHERE ${predicates.join(' AND ')}`,
-    );
-    bindings.push(...row, ...predicateBindings);
-  }
+  const row = options.rows[0];
+  if (row.length !== options.columns.length)
+    throw new Error('child row shape mismatch');
   return {
-    sql: `INSERT INTO ${options.table} (${options.columns.join(', ')}) ${rowSelects.join(' UNION ALL ')}`,
-    bindings,
+    sql:
+      `INSERT INTO ${options.table} (${options.columns.join(', ')}) ` +
+      `SELECT ${options.columns.map(() => '?').join(', ')}` +
+      ` FROM ${options.parentIdColumn === 'run_id' ? 'agent_runs' : 'conversation_threads'} parent` +
+      ` WHERE ${predicates.join(' AND ')}`,
+    bindings: [...row, ...predicateBindings],
   };
+}
+
+/**
+ * Expand a bounded child collection into one-row guarded statements.  The
+ * returned statements are intended to be interleaved with one
+ * `assertChangesSql` statement per row before calling `runD1Batch`.
+ */
+export function guardedChildInsertStatements(
+  options: GuardedChildInsertOptions,
+): Array<{ sql: string; bindings: unknown[] }> {
+  if (options.rows.length === 0)
+    throw new Error('guarded child insert needs a row');
+  return options.rows.map((row) =>
+    guardedChildInsertSql({ ...options, rows: [row] }),
+  );
 }
 
 /**
@@ -198,6 +224,24 @@ export function isConstraintFailure(error: unknown): boolean {
     message.includes('unique') ||
     message.includes('not null') ||
     message.includes('foreign key')
+  );
+}
+
+/**
+ * Identify only the uniqueness failures that represent an identifier
+ * collision.  SQLite reports trigger RAISE(ABORT, ...) as
+ * SQLITE_CONSTRAINT_TRIGGER, so treating every `SQLITE_CONSTRAINT` as a
+ * duplicate would turn injected/runtime storage failures into
+ * RUN_ALREADY_EXISTS or CONVERSATION_NOT_FOUND.
+ */
+export function isUniqueConstraintFailure(error: unknown): boolean {
+  if (error instanceof D1BatchError) return error.uniqueConstraintFailure;
+  const message = String(error).toLowerCase();
+  return (
+    message.includes('sqlite_constraint_unique') ||
+    message.includes('sqlite_constraint_primarykey') ||
+    message.includes('unique constraint failed') ||
+    message.includes('primary key constraint failed')
   );
 }
 

@@ -23,9 +23,10 @@ import {
 import {
   assertChangesSql,
   d1ChangeCount,
-  guardedChildInsertSql,
+  guardedChildInsertStatements,
   isCasAssertionFailure,
   isConstraintFailure,
+  isUniqueConstraintFailure,
   prepare,
   runD1Batch,
   type D1Db,
@@ -237,7 +238,7 @@ export class D1RunRepository implements RunRepository {
       rowChanges([result], 0, 1);
     } catch (error) {
       if (error instanceof RunPersistenceError) throw error;
-      if (isConstraintFailure(error)) throw new RunAlreadyExistsError();
+      if (isUniqueConstraintFailure(error)) throw new RunAlreadyExistsError();
       throw new RunPersistenceError();
     }
   }
@@ -281,9 +282,17 @@ export class D1RunRepository implements RunRepository {
         ],
       ),
     ];
-    const mutationIndexes = [0];
+    const mutations: Array<{ index: number; expected: number }> = [
+      { index: 0, expected: 1 },
+    ];
+    // A terminal parent update that matches zero rows is still a successful
+    // SQLite statement.  Assert its CAS result inside the same batch before
+    // any child can observe an already-terminal parent and insert new rows.
+    statements.push(
+      prepare(this.db, assertChangesSql('run_steps', ASSERT_STEP_COLUMNS), [1]),
+    );
     if (canonical.steps.length > 0) {
-      const child = guardedChildInsertSql({
+      const childStatements = guardedChildInsertStatements({
         table: 'run_steps',
         columns: RUN_STEP_COLUMNS,
         rows: canonical.steps.map((step) => [
@@ -301,16 +310,20 @@ export class D1RunRepository implements RunRepository {
         parentId: canonical.runId,
         lifecycleStatus: lifecycle,
       });
-      statements.push(prepare(this.db, child.sql, child.bindings));
-      mutationIndexes.push(statements.length - 1);
-      statements.push(
-        prepare(this.db, assertChangesSql('run_steps', ASSERT_STEP_COLUMNS), [
-          canonical.steps.length,
-        ]),
-      );
+      for (const child of childStatements) {
+        statements.push(prepare(this.db, child.sql, child.bindings));
+        mutations.push({ index: statements.length - 1, expected: 1 });
+        statements.push(
+          prepare(
+            this.db,
+            assertChangesSql('run_steps', ASSERT_STEP_COLUMNS),
+            [1],
+          ),
+        );
+      }
     }
     if (canonical.evidence.length > 0) {
-      const child = guardedChildInsertSql({
+      const childStatements = guardedChildInsertStatements({
         table: 'evidence_records',
         columns: EVIDENCE_COLUMNS,
         rows: canonical.evidence.map((item, sequence) => [
@@ -325,35 +338,26 @@ export class D1RunRepository implements RunRepository {
         parentId: canonical.runId,
         lifecycleStatus: lifecycle,
       });
-      statements.push(prepare(this.db, child.sql, child.bindings));
-      mutationIndexes.push(statements.length - 1);
-      statements.push(
-        prepare(
-          this.db,
-          assertChangesSql('evidence_records', ASSERT_EVIDENCE_COLUMNS),
-          [canonical.evidence.length],
-        ),
-      );
+      for (const child of childStatements) {
+        statements.push(prepare(this.db, child.sql, child.bindings));
+        mutations.push({ index: statements.length - 1, expected: 1 });
+        statements.push(
+          prepare(
+            this.db,
+            assertChangesSql('evidence_records', ASSERT_EVIDENCE_COLUMNS),
+            [1],
+          ),
+        );
+      }
     }
     try {
       const results = await runD1Batch(this.db, statements);
-      for (const index of mutationIndexes)
-        rowChanges(
-          results,
-          index,
-          index === 0
-            ? 1
-            : (() => {
-                // Child mutation indexes are inserted in the same order as the
-                // corresponding arrays.  The assertion directly follows each one.
-                if (canonical.steps.length > 0 && index === 1)
-                  return canonical.steps.length;
-                return canonical.evidence.length;
-              })(),
-        );
+      for (const mutation of mutations)
+        rowChanges(results, mutation.index, mutation.expected);
     } catch (error) {
       if (error instanceof RunStateConflictError) throw error;
       if (isCasAssertionFailure(error)) throw new RunStateConflictError();
+      if (isUniqueConstraintFailure(error)) throw new RunStateConflictError();
       if (isConstraintFailure(error)) throw new RunPersistenceError();
       safeBatchFailure(error);
     }

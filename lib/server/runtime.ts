@@ -5,6 +5,7 @@ import {
   defaultRoutes,
 } from '@/lib/agent/model';
 import { runAgentWithTrace } from '@/lib/agent/graph';
+import { safeFailureSteps as projectSafeFailureSteps } from '@/lib/agent/errors';
 import { ToolRegistry } from '@/lib/agent/tools';
 import {
   createInitialState,
@@ -97,8 +98,8 @@ function errorCode(error: unknown): string {
   return 'INTERNAL_SERVER_ERROR';
 }
 
-function safeSteps(error: unknown): RunStepRecord[] {
-  return [{ sequence: 0, node: 'agent_runtime', task: 'ACTION_DECISION', profile: 'HARNESS', status: 'failed', summary: errorCode(error) }];
+export function safeSteps(error: unknown): RunStepRecord[] {
+  return projectSafeFailureSteps(error, errorCode(error));
 }
 
 function effectiveIdentity(owner: OwnerIdentity, input: ChatInput): { identity: IdentityState; safeSourceContext: SafeSourceContext; siteId: string | null } {

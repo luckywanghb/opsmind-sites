@@ -54,12 +54,33 @@ export interface ModelProvider {
   invokeStructured(request: ModelRequest, model: string): Promise<ModelInvocation<unknown>>;
 }
 
+export type StructuredFailureCategory =
+  | 'invocation_failed'
+  | 'empty_output'
+  | 'json_decode'
+  | 'schema_mismatch'
+  | 'response_metadata';
+
+/** Public-safe identity for a failed structured model node. */
+export class StructuredNodeFailureDiagnostic {
+  constructor(
+    readonly node: string,
+    readonly expectedSchemaName: string,
+    readonly logicalProfile: ModelProfile,
+    readonly category: StructuredFailureCategory,
+  ) {}
+}
+
 export class ModelInvocationError extends Error {
   readonly code = 'MODEL_INVOCATION_FAILED';
+  diagnostic?: StructuredNodeFailureDiagnostic;
+  safeTraceEvents?: unknown;
 }
 
 export class ModelStructuredOutputError extends Error {
   readonly code = 'MODEL_STRUCTURED_OUTPUT_INVALID';
+  diagnostic?: StructuredNodeFailureDiagnostic;
+  safeTraceEvents?: unknown;
 }
 
 const schema = (properties: JsonObject, required: string[]): JsonObject => ({
@@ -180,6 +201,39 @@ export const MODEL_SCHEMAS: Record<ModelTask, { name: string; schema: JsonObject
     ),
   },
 };
+
+/**
+ * Attach only allowlisted model-node metadata to a typed model error.  The
+ * original Error remains available for control flow, while runtime
+ * persistence reads this diagnostic and never reads its message.
+ */
+export function attachStructuredNodeDiagnostic(
+  error: ModelInvocationError | ModelStructuredOutputError,
+  options: {
+    node: string;
+    task: ModelTask;
+    logicalProfile?: ModelProfile;
+    category?: StructuredFailureCategory;
+  },
+): typeof error {
+  const category = options.category ?? (error instanceof ModelInvocationError ? 'invocation_failed' : 'schema_mismatch');
+  try {
+    Object.defineProperty(error, 'diagnostic', {
+      configurable: true,
+      enumerable: false,
+      value: new StructuredNodeFailureDiagnostic(
+        options.node,
+        MODEL_SCHEMAS[options.task].name,
+        options.logicalProfile ?? 'CHEAP',
+        category,
+      ),
+      writable: true,
+    });
+  } catch {
+    // Preserve the typed exception if an embedding runtime freezes errors.
+  }
+  return error;
+}
 
 function strictKeys(value: Record<string, unknown>, allowed: readonly string[], field: string): void {
   const allowedSet = new Set(allowed);

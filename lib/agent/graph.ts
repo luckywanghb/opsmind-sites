@@ -5,6 +5,7 @@ import {
   ModelGateway,
   ModelInvocationError,
   ModelStructuredOutputError,
+  attachStructuredNodeDiagnostic,
   parseActionDecision,
   parseGroundedPlan,
   parseToolReview,
@@ -25,6 +26,7 @@ import {
   stableEvidenceItems,
   validateEvidenceReferences,
 } from './grounding';
+import { attachSafeTraceEvents } from './errors';
 import { ToolRegistry, toolEvidencePayload } from './tools';
 import {
   MAX_EVIDENCE_BYTES,
@@ -116,6 +118,30 @@ function traceFailure(trace: TraceStep[], node: string, task: ModelTask, summary
 
 function traceHarness(trace: TraceStep[], node: string, task: ModelTask, status: TraceStep['status'], summary: string): TraceStep[] {
   return appendTrace(trace, { node, task, profile: 'HARNESS', status, summary });
+}
+
+function modelFailure(error: unknown): error is ModelInvocationError | ModelStructuredOutputError {
+  return error instanceof ModelInvocationError || error instanceof ModelStructuredOutputError;
+}
+
+/**
+ * Carry only the real graph events observed before a node threw.  A typed
+ * model failure also receives a node diagnostic; arbitrary internal errors
+ * deliberately receive no fabricated failed node.
+ */
+function annotateNodeFailure(
+  error: unknown,
+  trace: TraceStep[],
+  node: string,
+  task: ModelTask,
+): void {
+  if (!modelFailure(error)) {
+    attachSafeTraceEvents(error, trace);
+    return;
+  }
+  const failedTrace = traceFailure(trace, node, task, error.code);
+  attachSafeTraceEvents(error, failedTrace);
+  attachStructuredNodeDiagnostic(error, { node, task, logicalProfile: 'CHEAP' });
 }
 
 function taskForAction(action: AgentAction): TaskStatus {
@@ -224,7 +250,7 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         const output = await invoke(gateway, 'REQUEST_UNDERSTANDING', understandingMessages(state.agent), parseUnderstanding);
         return { agent: withUnderstanding(state.agent, output), trace: traceModel(state.trace, 'understand_request', 'REQUEST_UNDERSTANDING', `${output.primaryIntent} / ${output.requestType}`) };
       } catch (error) {
-        state.trace = traceFailure(state.trace, 'understand_request', 'REQUEST_UNDERSTANDING', 'MODEL_INVOCATION_FAILED');
+        annotateNodeFailure(error, state.trace, 'understand_request', 'REQUEST_UNDERSTANDING');
         throw error;
       }
     })
@@ -237,7 +263,7 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
           trace: traceModel(state.trace, 'decide_action', 'ACTION_DECISION', output.action),
         };
       } catch (error) {
-        state.trace = traceFailure(state.trace, 'decide_action', 'ACTION_DECISION', 'MODEL_INVOCATION_FAILED');
+        annotateNodeFailure(error, state.trace, 'decide_action', 'ACTION_DECISION');
         throw error;
       }
     })
@@ -257,13 +283,16 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         };
         return { agent, trace: traceModel(state.trace, 'select_tool', 'TOOL_SELECTION', call.registration.spec.name) };
       } catch (error) {
-        // An unavailable provider is an operational failure.  Only a typed
-        // selection/policy failure should take the safe handoff edge.
-        if (error instanceof ModelInvocationError) throw error;
+        // Provider and structured-output failures remain failures.  A typed
+        // tool-selection/policy rejection is the safe handoff path.
+        if (modelFailure(error)) {
+          annotateNodeFailure(error, state.trace, 'select_tool', 'TOOL_SELECTION');
+          throw error;
+        }
         const agent = setBlocked(state.agent, 'TOOL_SELECTION_REJECTED');
         return {
           agent,
-          trace: traceHarness(traceFailure(state.trace, 'select_tool', 'TOOL_SELECTION', 'TOOL_SELECTION_REJECTED'), 'select_tool', 'TOOL_SELECTION', 'blocked', 'TOOL_SELECTION_REJECTED'),
+          trace: appendTrace(state.trace, { node: 'select_tool', task: 'TOOL_SELECTION', profile: 'CHEAP', status: 'blocked', summary: 'TOOL_SELECTION_REJECTED' }),
         };
       }
     })
@@ -296,18 +325,23 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
     })
     .addNode('review_tool_result', async (state: GraphState): Promise<GraphUpdate> => {
       const transient = state.transientResult;
-      if (!transient) throw new ModelStructuredOutputError('missing transient tool result');
-      const output = await invoke(gateway, 'TOOL_RESULT_REVIEW', reviewMessages(state.agent, transient, registry), parseToolReview);
-      const withEvidence = addEvidence(state.agent, transient);
-      const agent: OpsAgentState = {
-        ...withEvidence,
-        facts: {
-          confirmed: [...new Set([...withEvidence.facts.confirmed, ...output.confirmedFacts])].slice(-20),
-          unresolvedQuestions: [...new Set([...withEvidence.facts.unresolvedQuestions, ...output.unresolvedQuestions])].slice(-20),
-        },
-        tool: { ...withEvidence.tool, reviewSummary: output.summary, evidenceSufficient: output.evidenceSufficient, recommendedAction: output.recommendedAction },
-      };
-      return { agent, transientResult: null, trace: traceModel(state.trace, 'review_tool_result', 'TOOL_RESULT_REVIEW', 'TOOL_RESULT_REVIEW_COMPLETED') };
+      if (!transient) throw new Error('missing transient tool result');
+      try {
+        const output = await invoke(gateway, 'TOOL_RESULT_REVIEW', reviewMessages(state.agent, transient, registry), parseToolReview);
+        const withEvidence = addEvidence(state.agent, transient);
+        const agent: OpsAgentState = {
+          ...withEvidence,
+          facts: {
+            confirmed: [...new Set([...withEvidence.facts.confirmed, ...output.confirmedFacts])].slice(-20),
+            unresolvedQuestions: [...new Set([...withEvidence.facts.unresolvedQuestions, ...output.unresolvedQuestions])].slice(-20),
+          },
+          tool: { ...withEvidence.tool, reviewSummary: output.summary, evidenceSufficient: output.evidenceSufficient, recommendedAction: output.recommendedAction },
+        };
+        return { agent, transientResult: null, trace: traceModel(state.trace, 'review_tool_result', 'TOOL_RESULT_REVIEW', 'TOOL_RESULT_REVIEW_COMPLETED') };
+      } catch (error) {
+        annotateNodeFailure(error, state.trace, 'review_tool_result', 'TOOL_RESULT_REVIEW');
+        throw error;
+      }
     })
     .addNode('generate_clarification', async (state: GraphState): Promise<GraphUpdate> => {
       try {
@@ -317,11 +351,15 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         const message = renderGroundedResponse(plan, state.agent.evidence.items, registry, 'ASK_USER');
         return { agent: { ...withTask(state.agent, 'WAITING_USER'), response: { message, isFinal: false }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_clarification', 'CLARIFICATION', 'clarification generated') };
       } catch (error) {
-        if (error instanceof ModelInvocationError || error instanceof ModelStructuredOutputError) throw error;
-        if (error instanceof GroundingValidationError) {
-          throw new ModelStructuredOutputError('grounded clarification plan failed evidence validation');
-        }
-        throw new ModelStructuredOutputError('grounded clarification plan failed');
+        const failure = modelFailure(error)
+          ? error
+          : new ModelStructuredOutputError(
+              error instanceof GroundingValidationError
+                ? 'grounded clarification plan failed evidence validation'
+                : 'grounded clarification plan failed',
+            );
+        annotateNodeFailure(failure, state.trace, 'generate_clarification', 'CLARIFICATION');
+        throw failure;
       }
     })
     .addNode('generate_response', async (state: GraphState): Promise<GraphUpdate> => {
@@ -332,11 +370,15 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         const message = renderGroundedResponse(plan, state.agent.evidence.items, registry, 'REPLY');
         return { agent: { ...withTask(state.agent, 'RESOLVED'), response: { message, isFinal: true }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_response', 'RESPONSE_GENERATION', 'final response generated') };
       } catch (error) {
-        if (error instanceof ModelInvocationError || error instanceof ModelStructuredOutputError) throw error;
-        if (error instanceof GroundingValidationError) {
-          throw new ModelStructuredOutputError('grounded response plan failed evidence validation');
-        }
-        throw new ModelStructuredOutputError('grounded response plan failed');
+        const failure = modelFailure(error)
+          ? error
+          : new ModelStructuredOutputError(
+              error instanceof GroundingValidationError
+                ? 'grounded response plan failed evidence validation'
+                : 'grounded response plan failed',
+            );
+        annotateNodeFailure(failure, state.trace, 'generate_response', 'RESPONSE_GENERATION');
+        throw failure;
       }
     })
     .addNode('generate_handoff', async (state: GraphState): Promise<GraphUpdate> => {
@@ -347,11 +389,15 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         const message = renderGroundedResponse(plan, state.agent.evidence.items, registry, 'TRANSFER_HUMAN');
         return { agent: { ...withTask(state.agent, 'TRANSFERRED'), response: { message, isFinal: true }, handoff: { required: true, summary: message }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_handoff', 'HANDOFF_GENERATION', 'human handoff generated') };
       } catch (error) {
-        if (error instanceof ModelInvocationError || error instanceof ModelStructuredOutputError) throw error;
-        if (error instanceof GroundingValidationError) {
-          throw new ModelStructuredOutputError('grounded handoff plan failed evidence validation');
-        }
-        throw new ModelStructuredOutputError('grounded handoff plan failed');
+        const failure = modelFailure(error)
+          ? error
+          : new ModelStructuredOutputError(
+              error instanceof GroundingValidationError
+                ? 'grounded handoff plan failed evidence validation'
+                : 'grounded handoff plan failed',
+            );
+        annotateNodeFailure(failure, state.trace, 'generate_handoff', 'HANDOFF_GENERATION');
+        throw failure;
       }
     })
     .addNode('runtime_limit', async (state: GraphState): Promise<GraphUpdate> => {

@@ -478,6 +478,8 @@ export function normalizeRunDetail(
     'runId',
     'thread_id',
     'threadId',
+    'owner_user_id',
+    'ownerUserId',
     'request_id',
     'requestId',
     'lifecycle_status',

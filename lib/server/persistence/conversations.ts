@@ -39,6 +39,7 @@ import {
   guardedChildInsertSql,
   isCasAssertionFailure,
   isConstraintFailure,
+  isUniqueConstraintFailure,
   prepare,
   runD1Batch,
   type D1Db,
@@ -454,7 +455,7 @@ export class D1ConversationRepository implements ConversationRepository {
       if (error instanceof ConversationConflictError) throw error;
       // A colliding thread may belong to another owner.  Return the same
       // sanitized not-found outcome so the caller cannot probe ownership.
-      if (isConstraintFailure(error)) {
+      if (isUniqueConstraintFailure(error)) {
         const collision = await firstRow(
           this.db,
           `SELECT owner_user_id FROM conversation_threads WHERE thread_id = ?`,
