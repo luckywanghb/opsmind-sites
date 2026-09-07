@@ -97,6 +97,54 @@ export interface UiThreadDetail {
 }
 
 /**
+ * Identifies the conversation view that started an asynchronous UI request.
+ * A thread id alone is insufficient because the same thread can be reopened
+ * while an older run lookup is still pending.
+ */
+export interface UiConversationView {
+  generation: number;
+  threadId: string | null;
+}
+
+/**
+ * Return true only while an asynchronous result still belongs to the view
+ * that requested it.
+ */
+export function isCurrentConversationView(
+  expected: UiConversationView,
+  current: UiConversationView,
+): boolean {
+  return (
+    expected.generation === current.generation &&
+    expected.threadId === current.threadId
+  );
+}
+
+/**
+ * Pick the run to show when restoring a persisted thread. The thread's
+ * latest_run_id is authoritative when present; if an older API projection
+ * omits it, use the latest persisted turn regardless of role. Failed and
+ * closed runs can legitimately have only a USER turn.
+ */
+export function selectLatestRunId(
+  thread: Pick<UiThreadSummary, 'latestRunId'>,
+  turns: readonly UiTurn[],
+): string | null {
+  const persistedLatestRunId = thread.latestRunId?.trim();
+  if (persistedLatestRunId) return persistedLatestRunId;
+
+  let latestTurn: UiTurn | null = null;
+  for (const turn of turns) {
+    const runId = turn.runId.trim();
+    if (!runId) continue;
+    if (!latestTurn || turn.sequence >= latestTurn.sequence) {
+      latestTurn = turn;
+    }
+  }
+  return latestTurn?.runId.trim() ?? null;
+}
+
+/**
  * A deliberately tolerant projection of AgentRun. The persisted run endpoint
  * may add fields over time; `rawKeys` and `recognized` let the inspector say
  * what it knows without pretending to understand an unrecognized payload.

@@ -39,10 +39,13 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   getRunDetail,
   getThreadDetail,
+  isCurrentConversationView,
   listThreads,
+  selectLatestRunId,
   sendChat,
   UiApiError,
   type UiChatResponse,
+  type UiConversationView,
   type UiRunDetail,
   type UiThreadSummary,
   type UiTurn,
@@ -276,11 +279,17 @@ function AssistantTurn({
 
 function UserTurn({
   turn,
+  run,
   onInspect,
 }: {
   turn: WorkspaceTurn;
+  run?: UiRunDetail;
   onInspect?: () => void;
 }) {
+  const runFailed =
+    Boolean(turn.error) ||
+    run?.lifecycleStatus === 'FAILED' ||
+    run?.lifecycleStatus === 'failed';
   return (
     <article className="opsmind-turn opsmind-turn--user">
       <div className="opsmind-user-body">
@@ -288,13 +297,13 @@ function UserTurn({
         <div className="opsmind-turn-meta opsmind-turn-meta--user">
           <span>你</span>
           {turn.createdAt && <span>{formatTurnTime(turn.createdAt)}</span>}
-          {turn.error && turn.runId && onInspect && (
+          {turn.runId && onInspect && (
             <button
               type="button"
               className="opsmind-inspect-link"
               onClick={onInspect}
             >
-              查看失败运行
+              {runFailed ? '查看失败运行' : '查看运行详情'}
             </button>
           )}
         </div>
@@ -353,6 +362,27 @@ export function ChatWorkspace() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const detailRequestRef = useRef(0);
+  const conversationGenerationRef = useRef(0);
+  const activeThreadIdRef = useRef<string | null>(null);
+  const activeSendGenerationRef = useRef<number | null>(null);
+
+  const currentConversationView = useCallback(
+    (): UiConversationView => ({
+      generation: conversationGenerationRef.current,
+      threadId: activeThreadIdRef.current,
+    }),
+    [],
+  );
+
+  const advanceConversationGeneration = useCallback(() => {
+    conversationGenerationRef.current += 1;
+    return conversationGenerationRef.current;
+  }, []);
+
+  const activateThread = useCallback((threadId: string | null) => {
+    activeThreadIdRef.current = threadId;
+    setActiveThreadId(threadId);
+  }, []);
 
   const activeThread = useMemo(
     () => threads.find((thread) => thread.threadId === activeThreadId) ?? null,
@@ -376,60 +406,91 @@ export function ChatWorkspace() {
   }, []);
 
   const loadRun = useCallback(
-    async (runId: string): Promise<UiRunDetail | null> => {
-      setRunLoadingId(runId);
-      setRunErrors((current) => {
-        const next = { ...current };
-        delete next[runId];
-        return next;
-      });
+    async (
+      runId: string,
+      view = currentConversationView(),
+    ): Promise<UiRunDetail | null> => {
+      if (isCurrentConversationView(view, currentConversationView())) {
+        setRunLoadingId(runId);
+        setRunErrors((current) => {
+          const next = { ...current };
+          delete next[runId];
+          return next;
+        });
+      }
       try {
         const detail = await getRunDetail(runId);
-        setRunDetails((current) => ({ ...current, [runId]: detail }));
+        if (isCurrentConversationView(view, currentConversationView())) {
+          setRunDetails((current) => ({ ...current, [runId]: detail }));
+        }
         return detail;
       } catch (error) {
-        setRunErrors((current) => ({
-          ...current,
-          [runId]: errorFor(error, '运行详情加载失败。'),
-        }));
+        if (isCurrentConversationView(view, currentConversationView())) {
+          setRunErrors((current) => ({
+            ...current,
+            [runId]: errorFor(error, '运行详情加载失败。'),
+          }));
+        }
         return null;
       } finally {
-        setRunLoadingId((current) => (current === runId ? null : current));
+        if (isCurrentConversationView(view, currentConversationView())) {
+          setRunLoadingId((current) => (current === runId ? null : current));
+        }
       }
     },
-    [],
+    [currentConversationView],
   );
 
   const openThread = useCallback(
     async (threadId: string) => {
       if (sending) return;
+      const generation = advanceConversationGeneration();
+      const view = { generation, threadId } satisfies UiConversationView;
       const requestId = detailRequestRef.current + 1;
       detailRequestRef.current = requestId;
-      setActiveThreadId(threadId);
+      activateThread(threadId);
       setTurns([]);
       setThreadLoading(true);
       setThreadError(null);
       setSelectedRunId(null);
+      setRunLoadingId(null);
       try {
         const detail = await getThreadDetail(threadId);
-        if (requestId !== detailRequestRef.current) return;
+        if (
+          requestId !== detailRequestRef.current ||
+          !isCurrentConversationView(view, currentConversationView())
+        ) {
+          return;
+        }
         setTurns(detail.turns);
-        const latestRun = [...detail.turns]
-          .reverse()
-          .find((turn) => turn.role === 'assistant' && turn.runId);
-        if (latestRun?.runId) {
-          setSelectedRunId(latestRun.runId);
-          void loadRun(latestRun.runId);
+        const latestRunId = selectLatestRunId(detail.thread, detail.turns);
+        if (latestRunId) {
+          setSelectedRunId(latestRunId);
+          void loadRun(latestRunId, view);
         }
       } catch (error) {
-        if (requestId === detailRequestRef.current) {
+        if (
+          requestId === detailRequestRef.current &&
+          isCurrentConversationView(view, currentConversationView())
+        ) {
           setThreadError(errorFor(error, '会话详情加载失败。'));
         }
       } finally {
-        if (requestId === detailRequestRef.current) setThreadLoading(false);
+        if (
+          requestId === detailRequestRef.current &&
+          isCurrentConversationView(view, currentConversationView())
+        ) {
+          setThreadLoading(false);
+        }
       }
     },
-    [loadRun, sending],
+    [
+      activateThread,
+      advanceConversationGeneration,
+      currentConversationView,
+      loadRun,
+      sending,
+    ],
   );
 
   useEffect(() => {
@@ -438,18 +499,21 @@ export function ChatWorkspace() {
 
   const beginNewConversation = useCallback(() => {
     if (sending) return;
+    advanceConversationGeneration();
     detailRequestRef.current += 1;
-    setActiveThreadId(null);
+    activateThread(null);
     setTurns([]);
     setThreadError(null);
     setSelectedRunId(null);
+    setRunLoadingId(null);
     setInspectorOpen(false);
     setComposer('');
     inputRef.current?.focus();
-  }, [sending]);
+  }, [activateThread, advanceConversationGeneration, sending]);
 
   const inspectRun = useCallback(
     (runId: string, response?: UiChatResponse) => {
+      const view = currentConversationView();
       if (response) {
         setRunDetails((current) => ({
           ...current,
@@ -458,9 +522,9 @@ export function ChatWorkspace() {
       }
       setSelectedRunId(runId);
       setInspectorOpen(true);
-      void loadRun(runId);
+      void loadRun(runId, view);
     },
-    [loadRun],
+    [currentConversationView, loadRun],
   );
 
   const submitMessage = useCallback(
@@ -468,8 +532,15 @@ export function ChatWorkspace() {
       const message = value.trim();
       if (!message || sending || threadLoading) return;
 
+      const generation = advanceConversationGeneration();
+      const requestThreadId = activeThreadIdRef.current;
+      activeSendGenerationRef.current = generation;
+      const view = {
+        generation,
+        threadId: requestThreadId,
+      } satisfies UiConversationView;
       const localTurn = createLocalTurn(
-        activeThreadId,
+        requestThreadId,
         message,
         turns.length + 1,
       );
@@ -479,9 +550,12 @@ export function ChatWorkspace() {
       setSending(true);
       setPendingTurnId(turnId);
       setThreadError(null);
+      setRunLoadingId(null);
 
       try {
-        const response = await sendChat(message, activeThreadId ?? undefined);
+        const response = await sendChat(message, requestThreadId ?? undefined);
+        if (!isCurrentConversationView(view, currentConversationView())) return;
+
         const assistantTurn: WorkspaceTurn = {
           turnId: `${response.runId}-assistant`,
           threadId: response.threadId,
@@ -493,7 +567,11 @@ export function ChatWorkspace() {
           createdAt: new Date().toISOString(),
           response,
         };
-        setActiveThreadId(response.threadId);
+        activateThread(response.threadId);
+        const responseView = {
+          generation,
+          threadId: response.threadId,
+        } satisfies UiConversationView;
         setTurns((current) => [
           ...current.map((turn) =>
             turn.turnId === turnId
@@ -520,7 +598,7 @@ export function ChatWorkspace() {
         });
         setSelectedRunId(response.runId);
         setInspectorOpen(true);
-        void loadRun(response.runId);
+        void loadRun(response.runId, responseView);
         setThreads((current) => {
           const existing = current.find(
             (thread) => thread.threadId === response.threadId,
@@ -553,39 +631,64 @@ export function ChatWorkspace() {
           requestError instanceof UiApiError ? requestError.runId : null;
         const failedRequestId =
           requestError instanceof UiApiError ? requestError.requestId : null;
-        setTurns([
-          ...turns,
-          {
-            ...localTurn,
-            pending: false,
-            requestId: failedRequestId ?? localTurn.requestId,
-            runId: failedRunId ?? localTurn.runId,
-            error: requestError,
-          },
-        ]);
-        if (failedRunId) {
-          setSelectedRunId(failedRunId);
-          setInspectorOpen(true);
-          void loadRun(failedRunId).then((detail) => {
-            if (!detail?.threadId) return;
-            setActiveThreadId(detail.threadId);
-            setTurns((current) =>
-              current.map((turn) =>
-                turn.turnId === turnId
-                  ? { ...turn, threadId: detail.threadId ?? turn.threadId }
-                  : turn,
-              ),
-            );
-          });
+        if (isCurrentConversationView(view, currentConversationView())) {
+          setTurns([
+            ...turns,
+            {
+              ...localTurn,
+              pending: false,
+              requestId: failedRequestId ?? localTurn.requestId,
+              runId: failedRunId ?? localTurn.runId,
+              error: requestError,
+            },
+          ]);
+          if (failedRunId) {
+            setSelectedRunId(failedRunId);
+            setInspectorOpen(true);
+            void loadRun(failedRunId, view).then((detail) => {
+              if (
+                !detail?.threadId ||
+                !isCurrentConversationView(view, currentConversationView())
+              ) {
+                return;
+              }
+              if (
+                requestThreadId !== null &&
+                detail.threadId !== requestThreadId
+              ) {
+                return;
+              }
+              activateThread(detail.threadId);
+              setTurns((current) =>
+                current.map((turn) =>
+                  turn.turnId === turnId
+                    ? { ...turn, threadId: detail.threadId ?? turn.threadId }
+                    : turn,
+                ),
+              );
+            });
+          }
         }
         void loadThreads(true);
       } finally {
-        setSending(false);
-        setPendingTurnId(null);
-        inputRef.current?.focus();
+        if (activeSendGenerationRef.current === generation) {
+          activeSendGenerationRef.current = null;
+          setSending(false);
+          setPendingTurnId(null);
+          inputRef.current?.focus();
+        }
       }
     },
-    [activeThreadId, loadRun, loadThreads, sending, threadLoading, turns],
+    [
+      activateThread,
+      advanceConversationGeneration,
+      currentConversationView,
+      loadRun,
+      loadThreads,
+      sending,
+      threadLoading,
+      turns,
+    ],
   );
 
   const retryTurn = useCallback(
@@ -703,8 +806,11 @@ export function ChatWorkspace() {
                         {turn.role === 'user' ? (
                           <UserTurn
                             turn={turn}
+                            run={
+                              turn.runId ? runDetails[turn.runId] : undefined
+                            }
                             onInspect={
-                              turn.error && turn.runId
+                              turn.runId
                                 ? () => inspectRun(turn.runId)
                                 : undefined
                             }
