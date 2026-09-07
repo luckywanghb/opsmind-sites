@@ -1,10 +1,12 @@
 # OpsMind MVP1 Reviewer report
 
-Date: 2026-09-08. Product freeze: `821b0bf74eca9d03eb6eaeeb1a777b6888b7a30e`. Role requested by dispatch: gpt-6-astra / low, fresh context; this records the request, not runtime model attestation. Review only; no product, test, package, credentials or deployment changes.
+Date: 2026-09-08. Original reviewed freeze: `821b0bf74eca9d03eb6eaeeb1a777b6888b7a30e`. Targeted UI re-review freeze: `910ffefa9fa3e7b79221f6e9b72ae02eb575f85c`. Role requested by dispatch: gpt-6-astra / low, fresh context; this records the request, not runtime model attestation. Review only; no product, test, package, credentials or deployment changes.
 
 ## Decision
 
-**Tested core code review passes for entry into real integration. No new P0/P1 code blocker found in the reviewed scope. Release conditions remain unmet.** The 49/49 independent result is Node application graph plus real isolated Miniflare D1, not the full application executing inside a Worker. A real configured DeepSeek run, full Worker application composition, hosted owner authentication/private deployment, and browser acceptance must still pass. Two P2 UI defects below should be corrected and browser-verified to meet the existing UI release gate. This is not approval to describe MVP1 as deployed or real-model verified.
+**Code review passes for real integration and release preparation. No unresolved P0/P1 or scoped P2 code finding remains. Release conditions remain unmet.** The two previously reported P2 UI paths are corrected at the new freeze, based on targeted source review and 4/4 focused helper tests. Core conclusions from the original review remain unchanged. Independent evidence now includes the real full service graph and real D1 inside Miniflare Worker HTTP execution (2/2, test-only provider). Real DeepSeek transport/output, built Vinext route and hosted ingress/private deployment validation remain incomplete. Final independent tsc/build/combined-suite rerun for the new freeze is in progress at this report update; it must be recorded before delivery claims.
+
+Browser/DOM/screenshot/click and narrow-screen interaction checks were not performed. They are explicitly unverified limits, not a newly imposed browser-automation or user-approval gate; the user has not requested browser QA and the applicable Sites workflow restricts it. This does not substitute for fixing known UI defects.
 
 I read AGENTS.md, independent-test-report.md, MVP1-RELEASE-GATES.md, dependency-review-input.md, storage-fix-report.md, ADR-008 and the migration contract. I inspected graph/model/tools/grounding/state/prompts, runtime composition, D1 repositories and guards, API/auth/projections and UI correlation code. Accepted Python comparisons used read-only `git show` at `65abbe51df908e4166c100776170e5cc26ba4e73` (graph topology/routing, grounding stable IDs and typed references, conversation restoration/service and Responses provider transport); no dirty P1-012 implementation was used. The known C09 log gap is preserved, not counted as implemented.
 
@@ -16,19 +18,19 @@ Reviewer rerun: `node --import tsx --test tests/api/*.test.ts tests/parity/*.tes
 
 None newly identified. This statement is limited to inspected code and available evidence, not an assertion that missing integration gates will pass.
 
-### P2 — failed history loses its failure status and Run entry after reopening
+### Closed P2 — failed history lost its failure status and Run entry
 
-- Path: `components/opsmind/ChatWorkspace.tsx:416-422`, `UserTurn` (failure link requires transient `turn.error`), and `lib/ui-api.ts:normalizeTurn`.
-- Reproduce: with a configured provider, cause a model invocation or later structured-output failure after the USER turn has been stored. The immediate UI shows the error and failure Run. Refresh/reopen that thread. `openThread` restores only plain persisted turns and chooses the latest ASSISTANT Run; the failed USER turn has no `error` property and therefore no Run link. If the thread contains only a failed run, no Run is selected at all. With an older successful answer, the inspector selects that older answer instead of exposing the newer failed execution.
-- Impact: durable API failure information exists, but the history UI hides it. This misses the stated “failures remain visible” gate and makes historical failure diagnosis unavailable through the normal UI.
-- Recommendation: expose inspection for every persisted USER turn with a runId, and restore a failure/status indicator by reading associated Run state (at minimum the latest Run); keep each turn's own runId. Do not manufacture an ASSISTANT turn for a failed execution. Verify failure-only and success-then-failure histories after refresh.
+Original path: ChatWorkspace history restoration selected only an ASSISTANT Run and UserTurn inspection required transient `turn.error`. A failed USER-only history therefore lost its failure Run entry after refresh.
 
-### P2 — delayed failure Run lookup can switch the user back to an old thread
+At `910ffefa…`, `components/opsmind/ChatWorkspace.tsx:466` uses `selectLatestRunId`: the persisted `latest_run_id` wins, with a fallback to the highest-sequence persisted turn of either role. `UserTurn` at lines 280–306 exposes inspection whenever that turn has runId, and derives the failed label from transient error or loaded FAILED lifecycle. A USER-only CLOSED run is not inferred to have failed. Clicking an older USER turn still loads its own Run, so history remains inspectable even when its status has not yet been loaded. **Closed by source review and focused deterministic coverage**, without claiming a rendered browser pass.
 
-- Path: `components/opsmind/ChatWorkspace.tsx:569-579` and `:582-584`.
-- Reproduce: delay the GET for a failed Run, let the POST error return, then select another history thread or create a new conversation while the Run GET is pending. `sending` has already become false. On GET completion, its unguarded callback executes `setActiveThreadId(detail.threadId)` even though the user navigated elsewhere. `detailRequestRef` protects `openThread` but is not checked here.
-- Impact: activeThreadId can refer to the failed thread while the currently displayed turns belong to a different/new thread. A subsequent send may append to the wrong conversation. This is a UI continuity/correlation defect, not an owner-isolation bypass.
-- Recommendation: fence this callback with a conversation/request generation token, invalidated on navigation and new sends; avoid changing activeThreadId after the user has left the originating context. Browser-test delayed failed-run retrieval followed by navigation and send.
+### Closed P2 — delayed failure Run lookup could reactivate an old thread
+
+Original path: the failed POST handler launched an unguarded Run GET, then released `sending`; navigation before the GET resolved allowed its callback to replace the current activeThreadId.
+
+At `910ffefa…`, `components/opsmind/ChatWorkspace.tsx:648` checks the captured conversation generation/thread view again before adoption. Navigation, new conversation and each new send increment the generation; activeThreadIdRef is synchronously updated by activateThread. Existing-thread recovery additionally rejects a different returned thread ID. Run-detail success, failure and loading updates are similarly fenced in loadRun; old POST completion is checked before writing turns. The send-finally guard only clears the originating active send. These checks cover the originally reported delayed callback after navigation/reopening/new send, including a request originating from a null/new thread. **Closed by source review and focused helper coverage.**
+
+Targeted reviewer command: `node --import tsx --test tests/ui/recovery-guards.test.ts` — **4/4 passed**, exit 0. Tests exercise latest failed USER Run selection, newest-turn fallback, CLOSED selection without failure inference, and view invalidation. They are helper-level tests, not mounted React event tests; the component's calls and guards were checked directly in source. No broader product or dependency changes were requested in this re-review.
 
 ## Core assessment
 
@@ -38,7 +40,7 @@ None newly identified. This statement is limited to inspected code and available
 - **Run/Conversation:** model invocation follows durable Run start and conversation claim/USER append. Terminal Run children are guarded one-row inserts with in-batch `changes()` assertions; D1 rollback remains real SQL rollback. Conversation assistant/checkpoint/release mutations retain owner, active_run_id and revision guards. Success is returned only after both accepted terminal batches succeed. A conversation terminal failure can leave a SUCCEEDED Run without assistant/checkpoint; that is the explicit accepted two-boundary behavior, surfaced as persistence error. Failed model runs retain USER and sanitized failure steps. Interrupted/failed-storage stranded claims remain an operator-recovery limitation, not an automatic-resume promise.
 - **Failure trace:** known safe events and typed node diagnostics are allowlisted; no exception message, raw provider response, prompt or arbitrary error property is copied to the failure projection. The reviewer regression rerun covers late failure preservation and raw-payload sentinel rejection.
 - **Access:** routes require server-supplied Sites identity before data/model access; authenticated identity replaces body user_id. Repository reads/claims are owner-scoped. This relies on the Sites ingress stripping/replacing authenticated headers and private publication restricting access to the owner. The application does not independently validate an arbitrary inbound header's authenticity or maintain an owner allowlist; hosted ingress/access tests remain mandatory. Local helper/header tests alone cannot prove that trust boundary.
-- **UI successful turns:** API projection and normalization preserve per-turn run_id; assistant clicks pass that runId; Run responses are validated against the requested ID. The two failure-path gaps above remain.
+- **UI successful turns:** API projection and normalization preserve per-turn run_id; assistant clicks pass that runId; Run responses are validated against the requested ID. The two failure-path gaps above are closed in the targeted re-review.
 
 ## Dependency reachability review
 
@@ -55,10 +57,10 @@ No blanket dependency upgrade or unrelated scaffold lint cleanup is required by 
 
 ## Remaining release hard gates (missing validation, not discovered code defects)
 
-1. Execute the **full application graph + actual D1 repositories + provider transport inside the Sites Worker**. Minimal graph probe and Node+Miniflare composition are complementary but insufficient. Verify terminal writes, failure handling and replacement reads on that runtime.
+1. Full service-graph Worker execution is now independently evidenced: two HTTP cases execute executeChat, LangGraph, tools and D1 repositories inside Miniflare Worker and read history via later requests. The provider is test-only structured data. The **built Vinext application route and real provider transport** still require integration evidence; the Worker service harness must not be described as that production-route/provider pass. Record the final independent rerun for the new freeze.
 2. Configure the server-side real key and run DeepSeek free-text/paraphrase scenarios, clarification after refresh and current evidence reacquisition. Verify missing key, timeout and malformed responses remain honest/sanitized. Current `/responses`/schema/model compatibility has no live pass. Do not use mocked structured provider tests as a substitute.
 3. Validate hosted private owner login, anonymous denial, forged inbound identity headers, foreign owner IDs and body user_id spoofing at the actual ingress. Confirm private owner visibility and a deployed owner query.
-4. Fix/verify the two P2 history UI paths, check selected answer/Run correlation after refresh, failure visibility and narrow-screen usability in a real browser.
+4. The two known P2 UI paths are fixed with the targeted evidence above. Preserve the absence of browser/DOM/narrow-screen verification as a delivery limitation; do not add a requirement to request new browser-automation approval.
 5. Record exact pushed source/build/saved version and terminal successful private deployment; scan source/client output/persisted diagnostic surfaces without printing secrets. Document safe operator handling of stranded runs; do not reset possibly live claims.
 
 Parent's local logged-in threads HTTP 200 `[]` and missing-key chat HTTP 502 are useful honest negative checks, but are neither independent hosted-auth nor real-provider passes. No new PM/user product decision is necessary to continue the already authorized all-Sites integration. Escalate only if proposing a semantic change to the accepted renderer, tool set, owner scope or interrupted-run recovery behavior.

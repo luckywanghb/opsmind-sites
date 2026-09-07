@@ -1,9 +1,9 @@
 # TASK-MVP1-001 — All-Sites launch foundation
 
-Status: INDEPENDENT_TESTING (development scopes frozen at `0ca92d01bbeea8b0d093dfdbb11370edeb9430e5`; deployment and real model validation pending).
+Status: CODE_READY_AWAITING_PROVIDER_AND_DEPLOYMENT (product freeze: `910ffefa9fa3e7b79221f6e9b72ae02eb575f85c`; real provider, hosted validation and deployment pending).
 
 ## Outcome
-Owner can access a private Sites-hosted OpsMind workspace and send free text through a real model-driven read-only loop with persisted, inspectable results. Sites owns frontend, runtime and D1; no external Python application server.
+Target: an owner can access a private Sites-hosted OpsMind workspace and send free text through a real model-driven read-only loop with persisted, inspectable results. Sites owns frontend, runtime and D1; no external Python application server.
 
 ## Baseline and scope
 - Accepted Python reference: main 65abbe51df908e4166c100776170e5cc26ba4e73.
@@ -36,4 +36,6 @@ Owner can access a private Sites-hosted OpsMind workspace and send free text thr
 - User-confirmed substantive migration tradeoffs documented in ADR before claiming parity.
 
 ## Not yet accepted
-Development evidence: Worker graph probe passed; API/parity 20 cases passed; D1 storage 2 cases passed; typecheck and build passed. Independent Tester is now rerunning and extending verification in a fresh context. Real DeepSeek validation has not run because the key has not been configured. Registered Site remains unpublished. Do not report MVP1 complete until the release gates pass.
+At product freeze `910ffefa…`, the fresh independent rerun passed `55/55`: API 7, parity 13, Node composition 15, Worker HTTP 2, runtime failure trace 4, storage 10, and UI recovery 4. TypeScript check and `npm run build` also passed. The Worker HTTP cases execute the real service graph and D1 repositories in isolated Miniflare, with a test-only structured provider; they do not validate the built Vinext application route or DeepSeek transport. The reviewer targeted re-review closed both scoped UI P2 findings.
+
+Real DeepSeek validation has not run because the key is unavailable and not configured; hosted owner-auth, saved/deployed Site state, and a real deployed query are pending. Parent-observed local HTTP checks (anonymous `401`, signed-in empty `/threads` `200`, missing-key chat `502` without mock output) are supplemental local evidence, not hosted proof. Code and independent verification are complete for handoff to real integration, but MVP1 is not published or fully complete.

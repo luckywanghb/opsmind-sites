@@ -1,7 +1,7 @@
 # MVP1 UI recovery fix report
 
-Date: 2026-09-08  
-Product freeze under review: `821b0bf74eca9d03e6aeeb1a777b6888b7a30e`
+Date: 2026-09-08
+Product freeze: `910ffefa9fa3e7b79221f6e9b72ae02eb575f85c`
 
 This change addresses the two P2 findings in `docs/reviewer-report.md`.
 
@@ -44,6 +44,8 @@ npx tsx --test tests/ui/recovery-guards.test.ts
 npx tsc --noEmit --pretty false --incremental false
 ```
 
-Both commands passed. No browser, DOM, screenshot, hosted-auth or live-model
-check was run in this developer task; those interaction and deployment gates
-remain for the independent validation and targeted reviewer re-review.
+Both commands passed in the developer task. The fresh independent rerun at the
+product freeze also passed the four UI recovery guards as part of 55/55, and
+the targeted reviewer re-review closed both scoped P2 findings. No browser,
+DOM, screenshot or hosted-auth interaction check was run; real-provider and
+deployment gates remain pending.

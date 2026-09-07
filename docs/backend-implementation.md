@@ -1,12 +1,16 @@
 # MVP1 backend implementation
 
-Status: implementation complete for the assigned backend scope; independent
-Worker/D1 and real-provider verification remains a release gate.
+Status: implementation complete for the assigned backend scope. Independent
+Node/D1 and full-service Worker HTTP verification passed at the product freeze;
+real-provider, built Vinext route, hosted-auth and deployment verification remain
+release gates.
 
 The implementation records the requested developer dispatch as
 `gpt-5.6-luna` with `max` reasoning. No runtime attestation is claimed here;
-the actual model identity is unavailable to this task. The separate LangGraph
-Worker probe reported a successful HTTP 200 invocation and is documented in
+the actual model identity is unavailable to this task. The independent Worker
+HTTP cases exercised `executeChat`, the LangGraph graph, the four tools and D1
+repositories in isolated Miniflare with a test-only structured provider. The
+separate minimal LangGraph probe remains documented in
 `docs/worker-probe-result.md`.
 
 ## Runtime boundary
@@ -58,8 +62,9 @@ Run STARTED → conversation claim + USER turn → model graph
 ```
 
 The two terminal writes remain separate guarded D1 batches as accepted by
-ADR-008. A failed graph keeps the USER turn, finalizes a failed Run with one
-safe step beginning at sequence 0, and releases the conversation claim. A
+ADR-008. A failed graph keeps the USER turn, retains known safe trace events,
+records a sanitized failure step with the known failed node (starting at
+sequence 0 when no prior event exists), and releases the conversation claim. A
 successful Run stores lowercase public terminal statuses (`completed`,
 `waiting_user`, `transferred`, `closed`, or `decision_ready`) while the
 conversation retains its typed internal status. The implementation does not
@@ -87,7 +92,7 @@ handoff data. Thread and Run reads are owner-scoped and return safe snake-case
 projections; private records are represented as the same not-found response for
 foreign owners.
 
-## Verification recorded during implementation
+## Verification recorded during implementation and independent rerun
 
 - `npx tsc --noEmit`: passed.
 - `node --import tsx --test tests/parity/*.test.ts`: 13 passed.
@@ -98,9 +103,16 @@ foreign owners.
   failure released the claim, and the request surfaced
   `MODEL_INVOCATION_FAILED` with HTTP 502.
 - `npm run build`: passed and emitted all six API routes plus the app route.
+- At product freeze `910ffefa…`, the fresh independent combined suite passed
+  55/55: API 7, parity 13, Node composition 15, Worker HTTP 2, runtime failure
+  trace 4, storage 10, and UI recovery 4. The final TypeScript check and
+  `npm run build` also passed.
+- The independent Worker HTTP cases used a test-only provider and an isolated
+  Miniflare Worker. They do not prove the built Vinext application route or a
+  real DeepSeek response.
 
-These checks do not claim a configured DeepSeek query, actual D1 execution,
-concurrent-request behavior, authentication through the hosted platform, or
-deployment. Those checks belong to the fresh independent tester and must be
-run against the frozen source state. P1-012 dirty log files and capability
+No configured DeepSeek query, hosted private-auth flow, saved/deployed Site, or
+real deployment query is evidenced here. Parent-observed local HTTP checks are
+supplemental and do not establish hosted proof. Interrupted STARTED claims do
+not automatically recover in MVP1. P1-012 dirty log files and capability
 changes were not copied.
