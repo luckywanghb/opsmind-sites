@@ -36,3 +36,14 @@ npx oxfmt --check hooks/use-inspector-viewport.ts components/opsmind/ChatWorkspa
 
 本修复不包含 Sites 注册、发布或浏览器控制；这些由 Site-owning parent agent
 完成。
+
+## 发布与Chrome实际验收补记（2026-09-08）
+
+- 产品冻结 a220cbf8e991a92cffb4bc86a40e04058a8e4f97；Sites版本4私有部署 succeeded。
+- deployment_id: appgdep_6a9f7191af448191abbe0ca526784024
+- URL: https://opsmind.wanghb0108907915.chatgpt.site
+- 原账号恢复后发布成功。曾遇浏览器工具额度拒绝；用户要求继续后相同工具重试成功，无绕过。
+- Chrome线上原1728宽窗口：加载历史会话后查看运行详情，详情可见，sheet-overlay数量0；截图确认无全屏模糊。
+- 临时1000x800窗口：详情以抽屉展示，关闭按钮与Escape均可关闭，焦点返回查看运行详情。
+- 抽屉打开时恢复原窗口：overlay数量0、桌面详情可见，窗口覆盖已reset。
+- 本轮复用已存历史记录，不额外发送模型请求；不把本次UI验证当成新模型回归。
