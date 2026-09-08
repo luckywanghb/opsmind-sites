@@ -205,6 +205,12 @@ summary:focus-visible {
     color 150ms ease;
 }
 
+.opsmind-settings-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.16rem;
+}
+
 .opsmind-settings-link:hover {
   border-color: #d1dfef;
   background: #f4f8fd;
@@ -626,7 +632,7 @@ summary:focus-visible {
   max-width: 31rem;
   margin: 0.75rem auto 0;
   color: #718096;
-  font-size: 0.82rem;
+  font-size: 1rem;
   line-height: 1.7;
 }
 
@@ -650,7 +656,7 @@ summary:focus-visible {
   padding: 0.62rem 0.3rem;
   color: #45576d;
   cursor: pointer;
-  font-size: 0.77rem;
+  font-size: 1rem;
   text-align: left;
   transition:
     color 150ms ease,
@@ -693,15 +699,22 @@ summary:focus-visible {
 .opsmind-scenario-picker__header h3 {
   margin: 0.45rem 0 0;
   color: #2b4058;
-  font-size: 0.86rem;
+  font-size: 1rem;
   font-weight: 680;
   letter-spacing: -0.015em;
+}
+
+.opsmind-scenario-kicker {
+  margin: 0;
+  color: #5f7fa7;
+  font-size: 0.875rem;
+  font-weight: 650;
 }
 
 .opsmind-scenario-picker__header p:last-child {
   margin: 0.38rem 0 0;
   color: #8a98a9;
-  font-size: 0.68rem;
+  font-size: 0.875rem;
   line-height: 1.5;
 }
 
@@ -738,6 +751,56 @@ summary:focus-visible {
   margin-top: 0.85rem;
 }
 
+.opsmind-scenario-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  color: #71839a;
+  font-size: 0.875rem;
+}
+
+.opsmind-scenario-controls > div {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.opsmind-scenario-control {
+  display: inline-flex;
+  min-height: 2rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.28rem;
+  border: 1px solid #d5e1ed;
+  border-radius: 0.45rem;
+  background: #ffffff;
+  padding: 0.28rem 0.46rem;
+  color: #557391;
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+
+.opsmind-scenario-control:hover {
+  border-color: #a9c5e6;
+  background: #f5f9fe;
+  color: #1e67e8;
+}
+
+.opsmind-scenario-control:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.opsmind-scenario-list--fading-out {
+  animation: opsmind-scenario-fade-out 220ms ease both;
+}
+
+.opsmind-scenario-list--fading-in {
+  animation: opsmind-scenario-fade-in 360ms ease both;
+}
+
 .opsmind-scenario-item {
   border: 1px solid #e1e8f0;
   border-radius: 0.58rem;
@@ -759,31 +822,22 @@ summary:focus-visible {
   gap: 0.2rem;
 }
 
-.opsmind-scenario-item__title span:first-child {
-  color: #90a0b1;
-  font-family: var(--font-geist-mono), monospace;
-  font-size: 0.6rem;
+.opsmind-scenario-category {
+  color: #5f7fa7;
+  font-size: 0.875rem;
+  font-weight: 650;
 }
 
 .opsmind-scenario-item__title strong {
   color: #4d637c;
-  font-size: 0.7rem;
+  font-size: 1rem;
   font-weight: 650;
-}
-
-.opsmind-scenario-outcome {
-  flex: 0 0 auto;
-  border-radius: 999px;
-  background: #edf3fa;
-  padding: 0.18rem 0.38rem;
-  color: #6684a8;
-  font-size: 0.68rem;
 }
 
 .opsmind-scenario-item > p {
   margin: 0.48rem 0 0;
   color: #8292a3;
-  font-size: 0.7rem;
+  font-size: 0.875rem;
   line-height: 1.5;
 }
 
@@ -806,7 +860,7 @@ summary:focus-visible {
   padding: 0.22rem 0;
   color: #4c6f9f;
   cursor: pointer;
-  font-size: 0.7rem;
+  font-size: 1rem;
   text-align: left;
 }
 
@@ -1736,6 +1790,28 @@ summary:focus-visible {
   }
 }
 
+@keyframes opsmind-scenario-fade-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes opsmind-scenario-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes opsmind-pulse {
   0%,
   100% {
@@ -1788,6 +1864,10 @@ summary:focus-visible {
     gap: 0.35rem;
   }
 
+  .opsmind-settings-nav {
+    gap: 0;
+  }
+
   .opsmind-mode-label {
     display: none;
   }
@@ -1815,7 +1895,7 @@ summary:focus-visible {
   }
 
   .opsmind-empty-conversation__description {
-    font-size: 0.77rem;
+    font-size: 1rem;
   }
 
   .opsmind-turn-list,
@@ -1856,6 +1936,11 @@ summary:focus-visible {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .opsmind-scenario-list,
+  .opsmind-scenario-item {
+    animation: none !important;
   }
 }
 
@@ -2028,6 +2113,7 @@ summary:focus-visible {
   padding: 0.58rem 0.62rem;
   color: #62748a;
   cursor: pointer;
+  text-decoration: none;
   text-align: left;
   transition:
     background 150ms ease,

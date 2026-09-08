@@ -1,17 +1,22 @@
 'use client';
 
-import Link from 'next/link';
+/* oxlint-disable next/no-html-link-for-pages -- native anchors keep settings navigation reliable across Vinext page transitions. */
 
 import {
   AlertCircle,
   ArrowUp,
+  BookOpenText,
   Check,
+  ChevronLeft,
   ChevronRight,
+  Code2,
   FlaskConical,
   FileText,
   LoaderCircle,
   PanelRight,
   PanelRightClose,
+  Pause,
+  Play,
   RefreshCw,
   Settings2,
   Sparkles,
@@ -55,12 +60,7 @@ import {
   type UiTurn,
 } from '@/lib/ui-api';
 import { cn } from '@/lib/utils';
-import {
-  SCENARIO_CATALOG,
-  SCENARIO_CATEGORY_LABELS,
-  SCENARIO_OUTCOME_LABELS,
-  type ScenarioCategory,
-} from '@/lib/scenarios';
+import { SCENARIO_CATALOG, SCENARIO_CATEGORY_LABELS } from '@/lib/scenarios';
 import {
   shouldRenderInspectorSheet,
   useIsDesktopInspectorViewport,
@@ -81,6 +81,11 @@ const seedPrompts = [
   '为什么我的工单一直停在审批中？',
   '页面上的设备数据为什么没有更新？',
 ];
+
+const SCENARIO_PAGE_SIZE = 3;
+const SCENARIO_ROTATION_DELAY_MS = 6500;
+const SCENARIO_FADE_OUT_MS = 220;
+const SCENARIO_FADE_IN_MS = 360;
 
 const responseStatusLabels: Record<string, string> = {
   decision_ready: '已完成决策',
@@ -197,11 +202,198 @@ function EmptyConversation({
 }: {
   onPrompt: (prompt: string) => void;
 }) {
-  const [scenarioCategory, setScenarioCategory] = useState<ScenarioCategory>(
-    SCENARIO_CATALOG.categories[0],
+  const [scenarioPage, setScenarioPage] = useState(0);
+  const [scenarioPaused, setScenarioPaused] = useState(false);
+  const [scenarioReducedMotion, setScenarioReducedMotion] = useState(false);
+  const [scenarioHovered, setScenarioHovered] = useState(false);
+  const [scenarioFocused, setScenarioFocused] = useState(false);
+  const [scenarioPhase, setScenarioPhase] = useState<
+    'visible' | 'fading-out' | 'fading-in'
+  >('visible');
+  const [scenarioAnimating, setScenarioAnimating] = useState(false);
+  const scenarioTransitionRef = useRef<number | null>(null);
+  const scenarioPickerRef = useRef<HTMLElement | null>(null);
+  const scenarioAnimatingRef = useRef(false);
+  const scenarioHoveredRef = useRef(false);
+  const scenarioFocusedRef = useRef(false);
+  const scenarioPausedRef = useRef(false);
+  const scenarioReducedMotionRef = useRef(false);
+  const scenarioGroups = useMemo(() => {
+    const groups: (typeof SCENARIO_CATALOG.cases)[] = [];
+    for (
+      let index = 0;
+      index < SCENARIO_CATALOG.cases.length;
+      index += SCENARIO_PAGE_SIZE
+    ) {
+      groups.push(
+        SCENARIO_CATALOG.cases.slice(index, index + SCENARIO_PAGE_SIZE),
+      );
+    }
+    return groups;
+  }, []);
+  const scenarioPageCount = scenarioGroups.length;
+  const scenarioCases = scenarioGroups[scenarioPage] ?? scenarioGroups[0] ?? [];
+  const scenarioInteracting = scenarioHovered || scenarioFocused;
+
+  const cancelScenarioTransition = useCallback(() => {
+    if (scenarioTransitionRef.current !== null) {
+      window.clearTimeout(scenarioTransitionRef.current);
+      scenarioTransitionRef.current = null;
+    }
+    scenarioAnimatingRef.current = false;
+    setScenarioAnimating(false);
+    setScenarioPhase('visible');
+  }, []);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const updatePreference = () => {
+      scenarioReducedMotionRef.current = mediaQuery.matches;
+      setScenarioReducedMotion(mediaQuery.matches);
+      if (mediaQuery.matches) cancelScenarioTransition();
+    };
+    updatePreference();
+    mediaQuery.addEventListener?.('change', updatePreference);
+    return () => mediaQuery.removeEventListener?.('change', updatePreference);
+  }, [cancelScenarioTransition]);
+
+  useEffect(
+    () => () => {
+      if (scenarioTransitionRef.current !== null) {
+        window.clearTimeout(scenarioTransitionRef.current);
+      }
+    },
+    [],
   );
-  const scenarioCases = SCENARIO_CATALOG.cases.filter(
-    (scenario) => scenario.category === scenarioCategory,
+
+  const changeScenarioPage = useCallback(
+    (direction: number, manual = false) => {
+      if (scenarioPageCount <= 1) return;
+      const nextPage = (current: number) =>
+        (current + direction + scenarioPageCount) % scenarioPageCount;
+
+      if (manual) {
+        cancelScenarioTransition();
+        setScenarioPage(nextPage);
+        return;
+      }
+      if (
+        scenarioAnimatingRef.current ||
+        scenarioHoveredRef.current ||
+        scenarioFocusedRef.current ||
+        scenarioPausedRef.current ||
+        scenarioReducedMotionRef.current
+      ) {
+        return;
+      }
+
+      scenarioAnimatingRef.current = true;
+      setScenarioAnimating(true);
+      setScenarioPhase('fading-out');
+      scenarioTransitionRef.current = window.setTimeout(() => {
+        if (
+          scenarioHoveredRef.current ||
+          scenarioFocusedRef.current ||
+          scenarioPausedRef.current ||
+          scenarioReducedMotionRef.current
+        ) {
+          cancelScenarioTransition();
+          return;
+        }
+        setScenarioPage(nextPage);
+        setScenarioPhase('fading-in');
+        scenarioTransitionRef.current = window.setTimeout(() => {
+          setScenarioPhase('visible');
+          scenarioAnimatingRef.current = false;
+          setScenarioAnimating(false);
+          scenarioTransitionRef.current = null;
+        }, SCENARIO_FADE_IN_MS);
+      }, SCENARIO_FADE_OUT_MS);
+    },
+    [cancelScenarioTransition, scenarioPageCount],
+  );
+
+  useEffect(() => {
+    if (
+      scenarioPaused ||
+      scenarioReducedMotion ||
+      scenarioInteracting ||
+      scenarioPageCount <= 1
+    ) {
+      return;
+    }
+    const interval = window.setInterval(
+      () => changeScenarioPage(1),
+      SCENARIO_ROTATION_DELAY_MS,
+    );
+    return () => window.clearInterval(interval);
+  }, [
+    changeScenarioPage,
+    scenarioInteracting,
+    scenarioPageCount,
+    scenarioPaused,
+    scenarioReducedMotion,
+  ]);
+
+  const setScenarioHoverState = useCallback(
+    (value: boolean) => {
+      scenarioHoveredRef.current = value;
+      if (value) cancelScenarioTransition();
+      setScenarioHovered(value);
+    },
+    [cancelScenarioTransition],
+  );
+
+  const setScenarioFocusState = useCallback(
+    (value: boolean) => {
+      scenarioFocusedRef.current = value;
+      if (value) cancelScenarioTransition();
+      setScenarioFocused(value);
+    },
+    [cancelScenarioTransition],
+  );
+
+  useEffect(() => {
+    const picker = scenarioPickerRef.current;
+    if (!picker) return;
+
+    const handlePointerEnter = () => setScenarioHoverState(true);
+    const handlePointerLeave = () => setScenarioHoverState(false);
+    const handleFocusIn = () => setScenarioFocusState(true);
+    const handleFocusOut = (event: FocusEvent) => {
+      const relatedTarget = event.relatedTarget;
+      if (!(relatedTarget instanceof Node) || !picker.contains(relatedTarget)) {
+        setScenarioFocusState(false);
+      }
+    };
+
+    picker.addEventListener('pointerenter', handlePointerEnter);
+    picker.addEventListener('pointerleave', handlePointerLeave);
+    picker.addEventListener('focusin', handleFocusIn);
+    picker.addEventListener('focusout', handleFocusOut);
+    return () => {
+      picker.removeEventListener('pointerenter', handlePointerEnter);
+      picker.removeEventListener('pointerleave', handlePointerLeave);
+      picker.removeEventListener('focusin', handleFocusIn);
+      picker.removeEventListener('focusout', handleFocusOut);
+    };
+  }, [setScenarioFocusState, setScenarioHoverState]);
+
+  const toggleScenarioPaused = useCallback(() => {
+    cancelScenarioTransition();
+    setScenarioPaused((paused) => {
+      const next = !paused;
+      scenarioPausedRef.current = next;
+      return next;
+    });
+  }, [cancelScenarioTransition]);
+
+  const handleScenarioPrompt = useCallback(
+    (prompt: string) => {
+      cancelScenarioTransition();
+      onPrompt(prompt);
+    },
+    [cancelScenarioTransition, onPrompt],
   );
 
   return (
@@ -216,50 +408,82 @@ function EmptyConversation({
       </p>
       <div className="opsmind-prompt-list" aria-label="示例问题">
         {seedPrompts.map((prompt) => (
-          <button type="button" key={prompt} onClick={() => onPrompt(prompt)}>
+          <button
+            type="button"
+            key={prompt}
+            onClick={() => handleScenarioPrompt(prompt)}
+          >
             <span>{prompt}</span>
             <ChevronRight className="size-4" aria-hidden="true" />
           </button>
         ))}
       </div>
       <section
+        ref={scenarioPickerRef}
         className="opsmind-scenario-picker"
-        aria-label="MVP1.0.2 场景入口"
+        aria-label="具体场景示例"
       >
         <div className="opsmind-scenario-picker__header">
           <div>
-            <p className="opsmind-kicker">MVP1.0.2 SCENARIOS</p>
-            <h3>从验收场景开始</h3>
-            <p>示例只会填入输入框，不会自动发送，也不包含预写答案。</p>
+            <p className="opsmind-scenario-kicker">具体场景示例</p>
+            <h3>从一条真实运维问题开始</h3>
+            <p>点击示例只会填入输入框，不会自动发送。</p>
           </div>
           <FlaskConical className="size-4" aria-hidden="true" />
         </div>
-        <label className="opsmind-scenario-picker__select">
-          <span>场景类别</span>
-          <select
-            value={scenarioCategory}
-            onChange={(event) =>
-              setScenarioCategory(event.target.value as ScenarioCategory)
-            }
-          >
-            {SCENARIO_CATALOG.categories.map((category) => (
-              <option value={category} key={category}>
-                {SCENARIO_CATEGORY_LABELS[category]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="opsmind-scenario-list">
+        <div className="opsmind-scenario-controls">
+          <span>
+            第 {scenarioPage + 1} / {scenarioPageCount} 组
+            {scenarioReducedMotion ? ' · 已按系统偏好静止' : ''}
+          </span>
+          <div>
+            <button
+              type="button"
+              className="opsmind-scenario-control"
+              onClick={() => changeScenarioPage(-1, true)}
+              aria-label="上一组场景"
+              disabled={scenarioPageCount <= 1 || scenarioAnimating}
+            >
+              <ChevronLeft className="size-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="opsmind-scenario-control opsmind-scenario-control--pause"
+              onClick={toggleScenarioPaused}
+              aria-pressed={scenarioPaused}
+              aria-label={scenarioPaused ? '继续自动轮换' : '暂停自动轮换'}
+              disabled={scenarioReducedMotion || scenarioPageCount <= 1}
+            >
+              {scenarioPaused ? (
+                <Play className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Pause className="size-3.5" aria-hidden="true" />
+              )}
+              <span>{scenarioPaused ? '继续' : '暂停'}</span>
+            </button>
+            <button
+              type="button"
+              className="opsmind-scenario-control"
+              onClick={() => changeScenarioPage(1, true)}
+              aria-label="下一组场景"
+              disabled={scenarioPageCount <= 1 || scenarioAnimating}
+            >
+              <ChevronRight className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <div
+          className={`opsmind-scenario-list opsmind-scenario-list--${scenarioPhase}`}
+        >
           {scenarioCases.map((scenario) => (
             <article className="opsmind-scenario-item" key={scenario.id}>
               <div className="opsmind-scenario-item__title">
                 <div>
-                  <span>{scenario.id}</span>
+                  <span className="opsmind-scenario-category">
+                    {SCENARIO_CATEGORY_LABELS[scenario.category]}
+                  </span>
                   <strong>{scenario.title}</strong>
                 </div>
-                <span className="opsmind-scenario-outcome">
-                  {SCENARIO_OUTCOME_LABELS[scenario.acceptance.outcome]}
-                </span>
               </div>
               <p>{scenario.description}</p>
               <div className="opsmind-scenario-item__queries">
@@ -267,7 +491,7 @@ function EmptyConversation({
                   <button
                     type="button"
                     key={`${scenario.id}-${index}`}
-                    onClick={() => onPrompt(example.query)}
+                    onClick={() => handleScenarioPrompt(example.query)}
                   >
                     <span>
                       {index + 1}. {example.query}
@@ -843,10 +1067,32 @@ export function ChatWorkspace() {
                 <span aria-hidden="true" />
                 只读模式
               </span>
-              <Link href="/settings" className="opsmind-settings-link">
-                <Settings2 aria-hidden="true" />
-                <span>设置</span>
-              </Link>
+              <nav className="opsmind-settings-nav" aria-label="设置入口">
+                <a
+                  href="/settings?tab=knowledge"
+                  className="opsmind-settings-link"
+                  aria-label="知识配置"
+                >
+                  <BookOpenText aria-hidden="true" />
+                  <span>知识配置</span>
+                </a>
+                <a
+                  href="/settings?tab=prompts"
+                  className="opsmind-settings-link"
+                  aria-label="Prompt 配置"
+                >
+                  <Code2 aria-hidden="true" />
+                  <span>Prompt 配置</span>
+                </a>
+                <a
+                  href="/settings?tab=models"
+                  className="opsmind-settings-link"
+                  aria-label="模型设置"
+                >
+                  <Settings2 aria-hidden="true" />
+                  <span>模型设置</span>
+                </a>
+              </nav>
               <Button
                 type="button"
                 variant={inspectorOpen ? 'secondary' : 'outline'}

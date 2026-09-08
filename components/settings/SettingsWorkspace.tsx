@@ -1,6 +1,7 @@
 'use client';
 
-import Link from 'next/link';
+/* oxlint-disable next/no-html-link-for-pages -- native anchors provide a reliable browser fallback for settings page transitions. */
+
 import {
   ArrowLeft,
   BookOpenText,
@@ -11,7 +12,6 @@ import {
   Code2,
   FilePlus2,
   Flag,
-  FlaskConical,
   History,
   LoaderCircle,
   RotateCcw,
@@ -139,14 +139,12 @@ const sectionItems: readonly {
     detail: 'DeepSeek 白名单',
     icon: Settings2,
   },
-  {
-    id: 'experiments',
-    label: '配置试验',
-    detail: '同输入版本比较',
-    icon: FlaskConical,
-  },
   { id: 'feedback', label: '改进样本', detail: 'Run 反馈与预期', icon: Flag },
 ];
+
+function settingsSectionHref(section: SettingsSection): string {
+  return `/settings?tab=${encodeURIComponent(section)}`;
+}
 
 const taskLabels: Record<string, string> = {
   REQUEST_UNDERSTANDING: '请求理解',
@@ -530,7 +528,10 @@ function KnowledgeEditor({
             </Field>
           </div>
           <div className="settings-editor-split">
-            <Field label="知识正文" hint="修改后先保存草稿，再进行试验或发布。">
+            <Field
+              label="知识正文"
+              hint="修改后保存草稿，发布后对后续运行生效。"
+            >
               <Textarea
                 className="settings-textarea settings-textarea--document"
                 value={document.content}
@@ -558,7 +559,7 @@ function KnowledgeEditor({
         <div className="settings-editor-pane settings-empty-state">
           <BookOpenText aria-hidden="true" />
           <strong>选择一个文档开始编辑</strong>
-          <p>知识文档的字段和内容都属于当前草稿，保存后才会进入下一次试验。</p>
+          <p>知识文档的字段和内容都属于当前草稿，发布后对后续运行生效。</p>
         </div>
       )}
     </div>
@@ -642,8 +643,7 @@ function PromptEditor({
           <div>
             <strong>运行合同保持不变</strong>
             <p>
-              试验会使用当前已保存的草稿
-              revision，并记录最终配置身份。未保存的文字不会进入 Agent。
+              普通运行会使用当前已发布配置；保存草稿不会立即影响运行，发布后才对后续请求生效。
             </p>
           </div>
         </div>
@@ -1194,13 +1194,16 @@ function FeedbackPanel({
   onUpdate: () => void;
   onUseForExperiment: (record: FeedbackRecord) => void;
 }) {
+  // Keep the callback wired for the deferred experiment surface without
+  // exposing an entry point while configuration experiments are paused.
+  void onUseForExperiment;
   return (
     <div className="settings-feedback-layout">
       <div className="settings-feedback-main">
         <SectionHeading
           kicker="QUALITY LOOP"
           title="把一次运行变成可复用样本"
-          description="标记错误或不完整的 Run，记录期望结果，之后可以从样本列表重新发起明确试验。"
+          description="标记错误或不完整的 Run，记录可验证的期望结果。配置试验功能暂缓开放，后续会重新启用。"
         />
         <div className="settings-feedback-form">
           <div className="settings-feedback-form__header">
@@ -1211,7 +1214,7 @@ function FeedbackPanel({
             <Flag aria-hidden="true" />
           </div>
           <div className="settings-form-grid settings-form-grid--two">
-            <Field label="Run ID" hint="可从运行详情或配置试验结果复制。">
+            <Field label="Run ID" hint="可从运行详情中复制。">
               <input
                 className="settings-input"
                 value={form.runId}
@@ -1379,14 +1382,6 @@ function FeedbackPanel({
                   <p>{record.expectedResult}</p>
                   {record.note && <small>{record.note}</small>}
                   <div className="settings-sample__actions">
-                    <button
-                      type="button"
-                      className="settings-text-button"
-                      onClick={() => onUseForExperiment(record)}
-                      disabled={saving}
-                    >
-                      <FlaskConical aria-hidden="true" /> 用于试验
-                    </button>
                     <button
                       type="button"
                       className="settings-text-button"
@@ -2287,9 +2282,9 @@ export function SettingsWorkspace() {
     <div className="settings-shell">
       <header className="settings-topbar">
         <div className="settings-topbar__brand">
-          <Link href="/" className="settings-back-link">
+          <a href="/" className="settings-back-link">
             <ArrowLeft aria-hidden="true" /> 返回工作台
-          </Link>
+          </a>
           <span className="settings-topbar__divider" />
           <div>
             <p className="settings-kicker">OPS MIND / OWNER CONTROL</p>
@@ -2318,18 +2313,34 @@ export function SettingsWorkspace() {
             <Settings2 aria-hidden="true" />
             <div>
               <strong>配置工作区</strong>
-              <span>草稿 · 发布 · 反馈</span>
+              <span>知识 · Prompt · 模型 · 反馈</span>
             </div>
           </div>
           <nav className="settings-nav__items">
             {sectionItems.map((item) => {
               const Icon = item.icon;
+              const href = settingsSectionHref(item.id);
               return (
-                <button
-                  type="button"
+                <a
+                  href={href}
                   className={`settings-nav-item ${section === item.id ? 'is-active' : ''}`}
                   key={item.id}
-                  onClick={() => setSection(item.id)}
+                  aria-current={section === item.id ? 'page' : undefined}
+                  onClick={(event) => {
+                    if (
+                      event.defaultPrevented ||
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    ) {
+                      return;
+                    }
+                    event.preventDefault();
+                    setSection(item.id);
+                    window.history.replaceState(null, '', href);
+                  }}
                 >
                   <Icon aria-hidden="true" />
                   <span>
@@ -2337,14 +2348,15 @@ export function SettingsWorkspace() {
                     <small>{item.detail}</small>
                   </span>
                   <ChevronRight aria-hidden="true" />
-                </button>
+                </a>
               );
             })}
           </nav>
           <div className="settings-nav__scope">
             <ShieldCheck aria-hidden="true" />
             <p>
-              只读运行边界、输出 schema、工具白名单与服务端密钥不会从此处修改。
+              当前开放知识、Prompt、模型三项基础配置。配置试验与 A / B
+              比较暂缓开放；已保存的反馈样本仍可查看和编辑。
             </p>
           </div>
         </aside>
@@ -2354,7 +2366,7 @@ export function SettingsWorkspace() {
             <div>
               <p className="settings-kicker">CONFIGURATION</p>
               <h2>{sectionItems.find((item) => item.id === section)?.label}</h2>
-              <p>配置变更先进入草稿，保存后才可试验；发布会创建不可变版本。</p>
+              <p>配置修改先保存为草稿，发布后对后续运行生效。</p>
             </div>
             <div className="settings-main__state">
               <span
