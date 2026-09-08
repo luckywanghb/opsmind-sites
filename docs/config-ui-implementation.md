@@ -8,7 +8,7 @@
 - 知识文档编辑支持标题、系统 ID、文档类型、版本、状态和正文。正文以纯文本和有限 Markdown 预览，原始 HTML 作为文本处理，不通过 `dangerouslySetInnerHTML` 渲染。
 - 草稿保存携带当前 `expectedRevision`，保存失败时保留页面修改；发布要求草稿已同步。历史发布版本显示 active 状态，恢复通过 `versionId` 生成新的发布，原快照不会在客户端被覆盖。发生 revision 冲突时，页面提供“保留本地内容并载入最新 revision”与“放弃本地修改并重新载入”两条明确路径，不会静默覆盖服务端修改。
 - 业务 Prompt 仅编辑 `ModelTask` 对应指令，页面明确展示 schema、grounding 和工具白名单是固定合同。
-- 模型路由仅使用 `lib/config/contracts.ts` 的 DeepSeek allowlist 与 CHEAP/STRONG/FALLBACK profile，不展示凭据或任意 provider URL。FALLBACK 值保留在合同中，但运行时自动回退在 MVP1.1 预留、当前未启用，编辑入口锁定。
+- 模型路由仅使用 `lib/config/contracts.ts` 的 DeepSeek allowlist 与 CHEAP/STRONG/FALLBACK profile，不展示凭据或任意 provider URL。当前共享 `builtin-v2` 和新 owner 默认将三个模型槽位固定为 `deepseek-v4-pro`；`builtin-v1` 与已发布 owner 快照保留各自路由。FALLBACK 值保留在合同中，但运行时自动回退在 MVP1.1 预留、当前未启用，编辑入口锁定。
 - 配置试验必须由用户点击触发，支持当前已保存草稿 revision 或历史 `versionId`。A/B 比较对同一输入分别触发两个独立 preview Run，结果展示服务端返回的 Run 和配置身份；两侧分别保存提交输入、source context、draft revision、运行状态和结果，单侧重试继续使用原提交 revision。
 - Run Inspector 展示服务端返回的配置 snapshot/version 身份，并提供带 Run ID 的改进样本入口。样本页面支持分类、预期结果、备注的创建、列表和更新。
 - 首页空会话增加 MVP1.0.2 六类场景入口。场景目录来自 `lib/scenarios`；按钮只填入目录中的 `query`，不会自动发送，也不携带预期答案。

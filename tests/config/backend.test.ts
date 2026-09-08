@@ -19,7 +19,13 @@ import {
   ConfigVersionNotFoundError,
 } from '../../lib/server/config';
 import { parseConfigPreviewRequest } from '../../lib/server/config/api';
-import { builtinSnapshot, contentFromSnapshot } from '../../lib/server/config/defaults';
+import {
+  BUILTIN_CONFIG_VERSION_ID,
+  BUILTIN_CONFIG_VERSION_IDS,
+  LEGACY_BUILTIN_CONFIG_VERSION_ID,
+  builtinSnapshot,
+  contentFromSnapshot,
+} from '../../lib/server/config/defaults';
 import type { ConfigDraftWriteRequest } from '../../lib/config/contracts';
 import { D1RunRepository } from '../../lib/server/persistence/runs';
 import { D1ConversationRepository } from '../../lib/server/persistence/conversations';
@@ -82,12 +88,38 @@ function startedRun(runId: string, ownerUserId: string): RunRecord {
   };
 }
 
+void test('shared builtin bump keeps builtin-v1 readable and restorable', async () => {
+  await withD1(async (db) => {
+    const config = new D1ConfigRepository(db);
+    const baseline = await config.read('builtin-compatibility-owner');
+    assert.equal(baseline.active.versionId, BUILTIN_CONFIG_VERSION_ID);
+    assert.deepEqual(
+      baseline.versions.slice(0, BUILTIN_CONFIG_VERSION_IDS.length).map((version) => version.versionId),
+      [...BUILTIN_CONFIG_VERSION_IDS],
+    );
+
+    const legacy = await config.getVersion(
+      'builtin-compatibility-owner',
+      LEGACY_BUILTIN_CONFIG_VERSION_ID,
+    );
+    assert.deepEqual(legacy, builtinSnapshot(LEGACY_BUILTIN_CONFIG_VERSION_ID));
+
+    const restored = await config.restore(
+      'builtin-compatibility-owner',
+      baseline.draft.revision,
+      LEGACY_BUILTIN_CONFIG_VERSION_ID,
+    );
+    assert.equal(restored.active.restoredFromVersionId, LEGACY_BUILTIN_CONFIG_VERSION_ID);
+    assert.deepEqual(restored.active.prompts, legacy?.prompts);
+  });
+});
+
 void test('owner scoped configuration uses CAS, immutable snapshots, restore, and isolated previews', async () => {
   await withD1(async (db) => {
     const ownerA = new D1ConfigRepository(db);
     const ownerB = new D1ConfigRepository(db);
     const initial = await ownerA.read('config-owner-a');
-    assert.equal(initial.active.versionId, 'builtin-v1');
+    assert.equal(initial.active.versionId, BUILTIN_CONFIG_VERSION_ID);
     assert.equal(initial.draft.revision, 0);
     assert.deepEqual(initial.allowedModels, ['deepseek-v4-flash', 'deepseek-v4-pro']);
 
@@ -101,7 +133,7 @@ void test('owner scoped configuration uses CAS, immutable snapshots, restore, an
 
     const published = await ownerA.publish('config-owner-a', 1);
     const firstVersionId = published.active.versionId;
-    assert.notEqual(firstVersionId, 'builtin-v1');
+    assert.notEqual(firstVersionId, BUILTIN_CONFIG_VERSION_ID);
     assert.equal(published.draft.revision, 2);
     const firstVersion = await ownerA.getVersion('config-owner-a', firstVersionId);
     assert.ok(firstVersion);
@@ -152,7 +184,7 @@ void test('preview snapshot remains readable after draft changes and a failed pr
     assert.ok(captured);
     assert.equal(captured.draftRevision, 0);
     assert.deepEqual(captured.snapshot.knowledgeDocuments, preview.snapshot.knowledgeDocuments);
-    assert.equal((await config.read(owner.userId)).active.versionId, 'builtin-v1');
+    assert.equal((await config.read(owner.userId)).active.versionId, BUILTIN_CONFIG_VERSION_ID);
 
     const routes = defaultRoutes('preview-failure-test');
     routes.CHEAP = { provider: 'preview-failure-test', model: 'preview-failure-model' };

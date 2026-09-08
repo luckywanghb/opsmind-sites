@@ -46,7 +46,10 @@ export const MAX_CHECKPOINT_TEXT_LENGTH = 2_000;
 export const MAX_CHECKPOINT_ITEMS = 20;
 export const MAX_IMPORTANT_ENTITIES = 20;
 export const MAX_RUN_ERROR_CODE_LENGTH = 128;
-export const MAX_RUN_METADATA_VALUE_LENGTH = 256;
+// Format-reliability metadata contains bounded per-attempt category/model and
+// latency summaries. It remains a string map for the existing D1 contract,
+// with a larger value bound than the small build identifiers above.
+export const MAX_RUN_METADATA_VALUE_LENGTH = 2_000;
 export const MAX_TRACE_NODE_LENGTH = 128;
 export const MAX_TRACE_SUMMARY_LENGTH = 500;
 export const MAX_RUNTIME_METADATA_KEYS = 20;

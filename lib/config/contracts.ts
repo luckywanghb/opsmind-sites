@@ -199,13 +199,17 @@ export interface FeedbackResponse {
   feedback: FeedbackRecord;
 }
 
-/** Canonical defaults used for an unconfigured owner and for migrations. */
+/**
+ * Canonical builtin-v2 defaults shown in the configuration page and used for
+ * a new unconfigured owner. builtin-v1 and published owner snapshots keep
+ * their own route copies.
+ */
 export const DEFAULT_CONFIG_MODEL_ROUTES: ConfigModelRoutes = {
-  CHEAP: { profile: 'CHEAP', provider: 'deepseek', model: 'deepseek-v4-flash' },
+  CHEAP: { profile: 'CHEAP', provider: 'deepseek', model: 'deepseek-v4-pro' },
   STRONG: { profile: 'STRONG', provider: 'deepseek', model: 'deepseek-v4-pro' },
   // Kept as an allowlisted configuration slot; MVP1.1 does not auto-retry
   // through FALLBACK when a model call fails.
-  FALLBACK: { profile: 'FALLBACK', provider: 'deepseek', model: 'deepseek-v4-flash' },
+  FALLBACK: { profile: 'FALLBACK', provider: 'deepseek', model: 'deepseek-v4-pro' },
 };
 
 export const CONFIG_MODEL_PROFILES: readonly ModelProfile[] = ['CHEAP', 'STRONG', 'FALLBACK'];

@@ -893,6 +893,11 @@ void test('a later structured model failure preserves prior safe trace and recor
   await withD1(async (db) => {
     const responses = workOrderResponses();
     responses[5] = {};
+    // The first invalid RESPONSE_GENERATION result receives one bounded
+    // correction. Keep the second invalid result explicit so this fixture
+    // still exercises the intended structured-output failure instead of
+    // exhausting the mock queue and becoming an invocation failure.
+    responses[6] = {};
     const { runtime } = runtimeFor(db, responses);
     await assert.rejects(
       () =>

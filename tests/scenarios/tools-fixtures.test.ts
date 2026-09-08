@@ -79,14 +79,44 @@ void test('expanded synthetic records remain typed and unknown identifiers stay 
   assert.equal(unknown.current_node, null);
 });
 
-void test('site-only incident queries fail closed when records are ambiguous across systems', async () => {
+void test('underspecified incident queries preserve ambiguity and resolve unique sites', async () => {
   const tools = new ToolRegistry(defaultToolRegistrations());
 
-  const result = outputOf(
+  const systemAmbiguous = outputOf(
+    await tools.execute('incident_query', { system_id: 'EquipFlow' }),
+  );
+  assert.deepEqual(systemAmbiguous, {
+    result_status: 'insufficient_evidence',
+    system_id: 'EquipFlow',
+    site: null,
+    site_id: null,
+    scope: null,
+    incident_id: null,
+    incident_status: null,
+    impact: null,
+  });
+
+  assert.deepEqual(
+    outputOf(
+      await tools.execute('incident_query', { system_id: 'QualityHub' }),
+    ),
+    {
+      result_status: 'found',
+      system_id: 'QualityHub',
+      site: '星川基地',
+      site_id: '星川基地',
+      scope: '检验报告服务',
+      incident_id: 'INC20260906001',
+      incident_status: 'DEGRADED',
+      impact: '星川基地 QualityHub 检验报告导出变慢',
+    },
+  );
+
+  const ambiguous = outputOf(
     await tools.execute('incident_query', { site: '星川基地' }),
   );
-  assert.deepEqual(result, {
-    result_status: 'not_found',
+  assert.deepEqual(ambiguous, {
+    result_status: 'insufficient_evidence',
     system_id: null,
     site: '星川基地',
     site_id: null,
@@ -95,6 +125,27 @@ void test('site-only incident queries fail closed when records are ambiguous acr
     incident_status: null,
     impact: null,
   });
+
+  assert.deepEqual(
+    outputOf(await tools.execute('incident_query', { site: '赤湾基地' })),
+    {
+      result_status: 'found',
+      system_id: 'EquipFlow',
+      site: '赤湾基地',
+      site_id: '赤湾基地',
+      scope: null,
+      incident_id: 'INC20260905001',
+      incident_status: 'INVESTIGATING',
+      impact: '赤湾基地部分用户访问 EquipFlow 超时',
+    },
+  );
+
+  assert.equal(
+    outputOf(
+      await tools.execute('incident_query', { system_id: 'UnknownSystem' }),
+    ).result_status,
+    'not_found',
+  );
 });
 
 void test('default knowledge corpus covers incident, correlation, and read-only boundary guidance', async () => {

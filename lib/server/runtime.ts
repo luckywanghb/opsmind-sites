@@ -3,6 +3,8 @@ import {
   ModelGateway,
   ModelInvocationError,
   defaultRoutes,
+  readStructuredReliabilityRecords,
+  type StructuredNodeInvocationRecord,
 } from '@/lib/agent/model';
 import { runAgentWithTrace } from '@/lib/agent/graph';
 import { safeFailureSteps as projectSafeFailureSteps } from '@/lib/agent/errors';
@@ -21,6 +23,8 @@ import {
   type GroundedTerminalMode,
   type IdentityState,
   type JsonObject,
+  MODEL_TASKS,
+  STRUCTURED_FAILURE_CATEGORIES,
   type OpsAgentState,
   type OwnerIdentity,
   type RecentCheckpoint,
@@ -286,6 +290,73 @@ function runSteps(trace: RunStepRecord[]): RunStepRecord[] {
   return trace.map((step, index) => ({ ...step, sequence: index, summary: step.summary.slice(0, 500) }));
 }
 
+const FORMAT_RELIABILITY_METADATA_KEY = 'format_reliability';
+const SAFE_MODEL_IDS = new Set(DEEPSEEK_MODEL_IDS);
+const SAFE_TASKS = new Set(MODEL_TASKS);
+const SAFE_FAILURE_CATEGORIES = new Set(STRUCTURED_FAILURE_CATEGORIES);
+
+function safeReliabilityRecords(records: readonly StructuredNodeInvocationRecord[]): StructuredNodeInvocationRecord[] {
+  return records.filter((record) => {
+    if (!record || typeof record.node !== 'string' || !/^[a-z_]{1,64}$/.test(record.node)) return false;
+    if (!SAFE_TASKS.has(record.task) || (record.profile !== 'CHEAP' && record.profile !== 'STRONG')) return false;
+    if (record.status !== 'completed' && record.status !== 'failed') return false;
+    if (!Array.isArray(record.attempts) || record.attempts.length < 1 || record.attempts.length > 2) return false;
+    return record.attempts.every((attempt) => SAFE_MODEL_IDS.has(attempt.model as (typeof DEEPSEEK_MODEL_IDS)[number])
+      && Number.isInteger(attempt.attempt) && attempt.attempt >= 1 && attempt.attempt <= 2
+      && typeof attempt.correction === 'boolean'
+      && (attempt.category === null || SAFE_FAILURE_CATEGORIES.has(attempt.category))
+      && (attempt.latencyMs === null || (typeof attempt.latencyMs === 'number' && Number.isFinite(attempt.latencyMs) && attempt.latencyMs >= 0)));
+  }).map((record) => ({
+    ...record,
+    attempts: record.attempts.map((attempt) => ({ ...attempt })),
+    correctionCount: Math.max(0, Math.min(2, Math.trunc(record.correctionCount))),
+    recovered: record.recovered === true,
+    failureCategory: record.failureCategory === null || SAFE_FAILURE_CATEGORIES.has(record.failureCategory) ? record.failureCategory : null,
+  }));
+}
+
+function formatReliabilityMetadata(records: readonly StructuredNodeInvocationRecord[]): Record<string, string> {
+  const safeRecords = safeReliabilityRecords(records);
+  const relevant = safeRecords
+    .filter((record) => record.status === 'failed' || record.correctionCount > 0)
+    .slice(-8)
+    .map((record) => ({
+      node: record.node,
+      task: record.task,
+      profile: record.profile,
+      status: record.status,
+      model: record.attempts[0]?.model ?? 'unknown',
+      correction_count: record.correctionCount,
+      recovered: record.recovered,
+      failure_category: record.failureCategory,
+      elapsed_ms: record.attempts.reduce<number | null>((total, attempt) => {
+        if (attempt.latencyMs === null) return total;
+        return (total ?? 0) + attempt.latencyMs;
+      }, null),
+      attempts: record.attempts.map((attempt) => ({
+        attempt: attempt.attempt,
+        correction: attempt.correction,
+        model: attempt.model,
+        category: attempt.category,
+        latency_ms: attempt.latencyMs,
+      })),
+    }));
+  return {
+    [FORMAT_RELIABILITY_METADATA_KEY]: JSON.stringify({
+      max_extra_calls: 2,
+      extra_calls: safeRecords.reduce((total, record) => total + record.correctionCount, 0),
+      records: relevant,
+    }),
+  };
+}
+
+function mergeReliabilityMetadata(
+  runtimeMetadata: Record<string, string>,
+  records: readonly StructuredNodeInvocationRecord[],
+): Record<string, string> {
+  return { ...runtimeMetadata, ...formatReliabilityMetadata(records) };
+}
+
 function mapPersistenceError(error: unknown, runId: string | null): Error {
   const code = errorCode(error);
   if (code === 'CONVERSATION_CONFLICT' || code === 'CONVERSATION_IDENTITY_CONFLICT') {
@@ -322,7 +393,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
   try {
     lease = await runtime.repositories.conversations.beginRun({ threadId, userId: owner.userId, siteId, message: input.message, requestId, runId, recentTurnLimit: 6 });
   } catch (error) {
-    const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error) };
+    const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error), runtimeMetadata: mergeReliabilityMetadata(run.runtimeMetadata, readStructuredReliabilityRecords(error)) };
     try { await runtime.repositories.runs.finalizeFailed({ run: failed }); } catch (persistenceError) { throw mapPersistenceError(persistenceError, runId); }
     throw mapPersistenceError(error, runId);
   }
@@ -338,7 +409,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
     safeSourceContext = restored.safeSourceContext;
     run = { ...run, sourceContext: safeSourceContext };
   }
-  let result: { state: OpsAgentState; trace: TraceStep[] };
+  let result: { state: OpsAgentState; trace: TraceStep[]; reliabilityRecords: StructuredNodeInvocationRecord[] };
   try {
     const state = createInitialState({ threadId, message: input.message, identity, context: lease.context });
     result = await runAgentWithTrace(state, runtime.gateway, runtime.toolRegistry, {
@@ -346,13 +417,14 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
       useConfiguredProfiles: Boolean(runtime.configuration),
     });
   } catch (error) {
-    const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error) };
+    const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error), runtimeMetadata: mergeReliabilityMetadata(run.runtimeMetadata, readStructuredReliabilityRecords(error)) };
     try { await runtime.repositories.runs.finalizeFailed({ run: failed }); } catch (persistenceError) { throw mapPersistenceError(persistenceError, runId); }
     try { await runtime.repositories.conversations.failRun(lease); } catch (persistenceError) { throw mapPersistenceError(persistenceError, runId); }
     const mapped = new Error(errorCode(error));
     Object.assign(mapped, { status: errorCode(error).startsWith('MODEL_') ? 502 : 500, code: errorCode(error), runId });
     throw mapped;
   }
+  const reliabilityMetadata = mergeReliabilityMetadata(run.runtimeMetadata, result.reliabilityRecords);
   const response = publicResponse({ state: result.state, trace: runSteps(result.trace) }, requestId, runId, threadId);
   const succeeded: RunRecord = {
     ...run,
@@ -377,7 +449,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
     evidence: result.state.evidence.items,
     completedAt: now(),
     durationMs: durationMs(startedAt),
-    runtimeMetadata: run.runtimeMetadata,
+    runtimeMetadata: reliabilityMetadata,
   };
   try {
     await runtime.repositories.runs.finalizeSucceeded({ run: succeeded });

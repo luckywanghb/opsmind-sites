@@ -159,6 +159,10 @@ void test('later response failure preserves real tool/review trace and appends o
     review(),
     decision('REPLY'),
     {},
+    // The bounded correction is a second provider call; keep it invalid so
+    // this test remains a structured-output failure rather than queue
+    // exhaustion being reported as an invocation failure.
+    {},
   ]);
   const run = await assertFailedRun(provider);
 

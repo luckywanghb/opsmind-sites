@@ -5,6 +5,7 @@ import {
   type ModelProfile,
   type ModelTask,
   type RunStepRecord,
+  type StructuredFailureCategory,
   type TraceStep,
 } from './types';
 import { StructuredNodeFailureDiagnostic } from './model';
@@ -92,11 +93,7 @@ export interface SafeNodeFailureDiagnostic {
   expectedSchemaName: string;
   logicalProfile: ModelProfile;
   category:
-    | 'invocation_failed'
-    | 'empty_output'
-    | 'json_decode'
-    | 'schema_mismatch'
-    | 'response_metadata';
+    StructuredFailureCategory;
 }
 
 const SAFE_NODE_SCHEMAS: Record<SafeTraceNode, string> = {
@@ -223,7 +220,7 @@ function readSafeDiagnostic(error: unknown): SafeNodeFailureDiagnostic | null {
   if (!SAFE_DIAGNOSTIC_NODES.has(safeNode)) return null;
   if (diagnostic.expectedSchemaName !== SAFE_NODE_SCHEMAS[safeNode]) return null;
   if (typeof diagnostic.logicalProfile !== 'string' || !SAFE_MODEL_PROFILES.has(diagnostic.logicalProfile as ModelProfile)) return null;
-  const categories = ['invocation_failed', 'empty_output', 'json_decode', 'schema_mismatch', 'response_metadata'] as const;
+  const categories = ['invocation_failed', 'empty_output', 'json_decode', 'schema_mismatch', 'response_metadata', 'grounding_validation', 'tool_policy'] as const;
   if (typeof diagnostic.category !== 'string' || !categories.includes(diagnostic.category as (typeof categories)[number])) return null;
   return {
     node: safeNode,

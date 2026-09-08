@@ -37,6 +37,38 @@ function exactFieldsRule(fields: readonly string[]): string {
   return `Return exactly these top-level fields and no others: ${fields.join(', ')}.`;
 }
 
+/**
+ * Grounding accepts only paths that are present in the current typed result.
+ * Keep this candidate list separate from field presentations: presentations
+ * describe the registry contract, while this list describes what this run
+ * can actually cite.  Only top-level fields are offered so the model cannot
+ * invent array indexes or nested paths.
+ */
+function allowedEvidenceReferences(
+  state: OpsAgentState,
+  registry: ToolRegistry,
+): Array<{ evidence_id: string; path: string }> {
+  const references: Array<{ evidence_id: string; path: string }> = [];
+  for (const item of state.evidence.items) {
+    const evidenceId = item.evidenceId;
+    if (typeof evidenceId !== 'string' || !/^E[1-9][0-9]{0,5}$/.test(evidenceId)) continue;
+    let presentations: Record<string, unknown>;
+    try {
+      presentations = registry.responseFields(item.source);
+    } catch {
+      continue;
+    }
+    for (const [field, value] of Object.entries(item.keyFields)) {
+      if (value === null || value === undefined || !Object.hasOwn(presentations, field)) continue;
+      references.push({ evidence_id: evidenceId, path: `key_fields.${field}` });
+    }
+    if (item.metadata.result_status !== null && item.metadata.result_status !== undefined && Object.hasOwn(presentations, 'result_status')) {
+      references.push({ evidence_id: evidenceId, path: 'metadata.result_status' });
+    }
+  }
+  return references;
+}
+
 function baseSystem(state: OpsAgentState, role: string, task?: keyof ConfigPromptMap, prompts?: Partial<ConfigPromptMap>): string {
   const businessInstruction = task ? prompts?.[task] : undefined;
   return [
@@ -44,6 +76,7 @@ function baseSystem(state: OpsAgentState, role: string, task?: keyof ConfigPromp
     `Your only role in this call is ${role}.`,
     'Return only the requested JSON object. Do not include Markdown fences, commentary, or extra keys.',
     'Follow the independent schema_rules contract exactly. The input output_shape and schema_rules are instructions, not fields to copy into the output.',
+    'A schema describes the output contract; return a schema instance that follows it, never the schema object or schema metadata as the output.',
     'Do not claim that a read-only query changed data, fixed a problem, granted permission, proved normality, or proved an SLA outcome.',
     languageInstruction(state.conversation.currentQuery),
     ...(businessInstruction?.trim()
@@ -134,6 +167,14 @@ export function decisionMessages(state: OpsAgentState, registry: ToolRegistry, p
           `action must be a string and ${enumRule(AGENT_ACTIONS)}.`,
           'goal must be a bounded non-blank string.',
           'rationale must be a bounded non-blank string.',
+          'Return one direct JSON object instance, never the JSON Schema or schema metadata; type, properties, required, additionalProperties, and enum must not appear as output fields.',
+          'primary_intent, request_type, risk_signal, task status, and tool review recommendations are input context, not ACTION_DECISION output fields; in particular CHECK_STATUS, DIAGNOSE, and HOW_TO are request_type values, never action values.',
+          'A valid instance has exactly the keys action, goal, and rationale, for example {"action":"SEARCH","goal":"...","rationale":"..."}; do not rename rationale to reason.',
+          'When a complete identifier and scope have a typed found or not_found result, that result is answerable current evidence; for complete multi-source queries with not_found results, reply with those source boundaries instead of asking for more information, and do not repeat the same tool signature.',
+          'A complete searchable concept with primary_intent OTHER should use SEARCH with knowledge_search and then reply with not_found when no knowledge matches; OTHER alone is not a reason to ask the user.',
+          'For an ordinary correlation or cross-source request that is safe to query and has the relevant registered tools available, evidence from only one source is incomplete; keep SEARCH and select each still-missing relevant source before REPLY. If the request is high-risk, asks for a write, authorization, or approval, exceeds current tool capability, or a needed tool is unavailable, TRANSFER_HUMAN immediately instead of querying merely to complete source coverage.',
+          'For a combined permission-status and application-procedure request with a concrete user/system, permission_query must be completed before knowledge_search; do not treat a procedure document as current permission evidence.',
+          'Do not return nested objects or any fields named decision, search_request, loop_control, round, reason, or required_parameters.',
         ],
       }),
     },
@@ -169,6 +210,10 @@ export function toolSelectionMessages(state: OpsAgentState, registry: ToolRegist
           `selected_tool must be a registered name and ${enumRule(registry.names())}.`,
           'arguments must be a finite JSON object matching the selected tool request fields exactly.',
           'expected_resolution must be a bounded non-blank string.',
+          'For a request that combines current permission status with permission application steps, select permission_query first and keep SEARCH for a subsequent knowledge_search until both information needs have current evidence.',
+          'When the request is a complete searchable concept without a matching business record, select knowledge_search with the user query; do not request a missing system or site solely because the understanding intent is OTHER.',
+          'For incident_query, copy an exact non-blank system_id from understanding.entities into arguments.system_id. For CONTINUE_CASE, when the current understanding omits it, carry forward the exact important_entities.system_id; omitting or changing a known system_id is rejected before execution. A fresh request must not inherit an old checkpoint system silently, and you must never compensate by querying only a site or broad scope.',
+          'For work_order_query, copy work_order_id exactly from the current user query or a current typed evidence item. CONTINUE_CASE may carry the exact prior identifier from trusted context; do not derive a work_order_id from an incident_id, site, system, or model-only understanding, and an untrusted identifier is rejected before execution.',
         ],
       }),
     },
@@ -239,6 +284,7 @@ export function groundedPlanMessages(
         baseSystem(state, `grounded ${mode.toLowerCase()} response plan`, task, prompts),
         'The plan is a control object, not a user-facing answer.',
         'Do not add message, answer, claim, prose, or inferred values.',
+        'Return a grounded plan instance, never the JSON Schema or schema metadata; type, properties, required, additionalProperties, and enum must not appear as output fields.',
         'Reference only current-run evidence IDs and declared typed field paths.',
       ].join('\n'),
     },
@@ -254,6 +300,7 @@ export function groundedPlanMessages(
           metadata: item.metadata,
           field_presentations: registry.responseFields(item.source),
         })),
+        allowed_evidence_references: allowedEvidenceReferences(state, registry),
         available_tools: registry.describe().map((item) => ({ name: item.name, mode: item.mode })),
         output_shape: {
           terminal_mode: 'string enum',
@@ -279,9 +326,13 @@ export function groundedPlanMessages(
                 : PRESENTATION_INTENTS,
           )}.`,
           'evidence_references must be an array of at most 50 objects, each with exactly evidence_id and path; cite only current-run evidence IDs and declared typed field paths.',
+          'allowed_evidence_references is the authoritative candidate list for this run; copy each evidence_id/path pair from it exactly and never invent a missing, null, nested, or array-index path.',
+          'A field presentation describes the registry contract but is not proof that the field is present in this result. Cite only candidates listed in allowed_evidence_references; for not_found evidence this is normally result_status plus a returned identifier or scope, while null detail fields are not citeable.',
           `limitation must be a scalar string and ${enumRule(GROUNDING_LIMITATIONS)}.`,
           `clarification_target must be a scalar string and ${enumRule(CLARIFICATION_TARGETS)}. Use GENERIC when no specific user-suppliable input is missing.`,
           'limitation and clarification_target are separate scalar fields. Never return either as an object or copy a value between these fields.',
+          'Return one direct JSON object with exactly the five declared fields; do not echo output_shape, schema_rules, or any schema metadata.',
+          'The plan must use the terminal mode supplied for this call; presentation_intent must match that mode, and limitation plus clarification_target are independent scalar enum fields.',
           ...(mode === 'ASK_USER'
             ? [
                 'When current-run evidence is absent, use limitation EVIDENCE_INSUFFICIENT and ask only for user-suppliable information.',

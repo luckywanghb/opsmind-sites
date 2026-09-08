@@ -105,6 +105,32 @@ export const MODEL_TASKS = [
 ] as const;
 export type ModelTask = (typeof MODEL_TASKS)[number];
 
+/**
+ * Safe categories for a structured model invocation.  The first three are
+ * content/field-contract failures that may receive one bounded correction;
+ * response envelope, transport, grounding and tool-policy failures are kept
+ * separate so they cannot be retried as if the model output were malformed.
+ */
+export const STRUCTURED_FAILURE_CATEGORIES = [
+  'invocation_failed',
+  'empty_output',
+  'json_decode',
+  'schema_mismatch',
+  'response_metadata',
+  'grounding_validation',
+  'tool_policy',
+] as const;
+export type StructuredFailureCategory = (typeof STRUCTURED_FAILURE_CATEGORIES)[number];
+
+/** Public-safe metadata for one structured model attempt. */
+export interface StructuredAttemptMetadata {
+  attempt: number;
+  correction: boolean;
+  model: string;
+  category: StructuredFailureCategory | null;
+  latencyMs: number | null;
+}
+
 export const TERMINAL_MODES = [
   'REPLY',
   'ASK_USER',

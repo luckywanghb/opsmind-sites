@@ -38,6 +38,23 @@ void test('the default registry exposes the four read-only MVP capabilities', ()
         (spec) => spec.mode === 'READ_ONLY' && spec.timeout_seconds === 30,
       ),
   );
+  const incident = tools.describe().find((spec) => spec.name === 'incident_query');
+  assert.ok(incident);
+  const inputSchema = incident.input_schema as
+    | {
+        description?: string;
+        properties?: Record<string, { description?: string }>;
+      }
+    | undefined;
+  assert.ok(inputSchema);
+  assert.match(
+    inputSchema.description ?? '',
+    /scope 只接受来源已确认的服务或子系统范围标识/,
+  );
+  assert.match(
+    inputSchema.properties?.scope?.description ?? '',
+    /未知或待核实范围省略/,
+  );
 });
 
 void test('synthetic tool fixtures return their typed found values', async () => {

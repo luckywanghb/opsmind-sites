@@ -784,12 +784,13 @@ const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
   },
   incident_query: {
     type: 'object',
-    description: '至少提供一个非空的系统、站点、站点标识或范围。',
+    description:
+      '至少提供一个非空的系统、站点、站点标识或已确认的精确影响范围；scope 只接受来源已确认的服务或子系统范围标识，不接受故障程度、症状或待核实影响，系统和站点足够定位时省略未知 scope。',
     properties: {
       system_id: inputString('事件所属系统标识。', 256),
       site: inputString('事件所属站点名称。', 256),
       site_id: inputString('事件所属站点标识。', 256),
-      scope: inputString('要查询的事件影响范围。', 256),
+      scope: inputString('来源已确认的精确服务或子系统影响范围；未知或待核实范围省略。', 256),
     },
     required: [],
     additionalProperties: false,
@@ -1017,17 +1018,25 @@ function syntheticIncident(request: IncidentRequest): IncidentResponse {
       return false;
     if (request.scope !== undefined && request.scope !== incident.scope)
       return false;
-    // A system-only query is intentionally insufficient: the tool has no
-    // aggregate incident endpoint and must not invent a scope.
-    return (
-      request.site !== undefined ||
-      request.site_id !== undefined ||
-      request.scope !== undefined
-    );
+    return true;
   });
-  // Site-only queries can match more than one system.  Returning the first
-  // record would turn an ambiguous scope into a fabricated current incident.
-  const result = matches.length === 1 ? matches[0] : undefined;
+  // Any underspecified query can match more than one system. Returning the
+  // first record would turn an ambiguous scope into a fabricated current
+  // incident; expose the existing insufficient_evidence status instead of
+  // mislabeling the known candidates as not_found.
+  if (matches.length > 1) {
+    return {
+      result_status: 'insufficient_evidence',
+      system_id: request.system_id ?? null,
+      site: request.site ?? null,
+      site_id: request.site_id ?? null,
+      scope: request.scope ?? null,
+      incident_id: null,
+      incident_status: null,
+      impact: null,
+    };
+  }
+  const result = matches[0];
   if (!result) {
     return {
       result_status: 'not_found',
@@ -1081,7 +1090,7 @@ export function defaultToolRegistrations(
       {
         name: 'incident_query',
         description:
-          '只读查询合成系统、站点或范围的当前事件及返回影响说明；至少提供一个非空查询范围字段，不扩大影响范围结论。SOP/FAQ、操作步骤和申请流程请使用 knowledge_search。',
+          '只读查询合成系统、站点或已确认精确范围的当前事件及返回影响说明；至少提供一个非空查询字段。scope 仅用于来源已确认的服务或子系统范围，故障程度、症状和待核实影响不能作为 scope；系统和站点足够定位时省略未知 scope，不扩大影响范围结论。系统未明确且有多个候选事件时返回 insufficient_evidence，不能当作 not_found 或任选一条。SOP/FAQ、操作步骤和申请流程请使用 knowledge_search。',
         mode: 'READ_ONLY',
         timeoutSeconds: 30,
         retryable: true,

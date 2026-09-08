@@ -43,9 +43,11 @@ import {
 } from './errors';
 import {
   builtinSnapshot,
-  BUILTIN_CONFIG_VERSION_ID,
+  BUILTIN_CONFIG_VERSION_IDS,
+  type BuiltinConfigVersionId,
   contentFromSnapshot,
   draftFromSnapshot,
+  isBuiltinConfigVersionId,
 } from './defaults';
 import {
   canonicalClassification,
@@ -226,8 +228,8 @@ function versionSummary(row: Row, activeVersionId: string): ConfigVersionSummary
   }
 }
 
-function summaryForBuiltin(activeVersionId: string): ConfigVersionSummary {
-  const snapshot = builtinSnapshot();
+function summaryForBuiltin(versionId: BuiltinConfigVersionId, activeVersionId: string): ConfigVersionSummary {
+  const snapshot = builtinSnapshot(versionId);
   return {
     versionId: snapshot.versionId,
     snapshotId: snapshot.snapshotId,
@@ -340,7 +342,10 @@ export class D1ConfigRepository implements ConfigRepository {
        FROM config_versions WHERE owner_user_id = ? ORDER BY published_at DESC, version_id DESC LIMIT ?`,
       [owner, MAX_LIMIT],
     );
-    const versions = [summaryForBuiltin(activeVersionId), ...versionRows.map((row) => versionSummary(row, activeVersionId))];
+    const versions = [
+      ...BUILTIN_CONFIG_VERSION_IDS.map((versionId) => summaryForBuiltin(versionId, activeVersionId)),
+      ...versionRows.map((row) => versionSummary(row, activeVersionId)),
+    ];
     return {
       contractVersion: CONFIG_CONTRACT_VERSION,
       active: cloneSnapshot(active),
@@ -358,8 +363,8 @@ export class D1ConfigRepository implements ConfigRepository {
   async getVersionEntry(ownerUserId: string, versionId: string): Promise<ConfigVersionEntry | null> {
     const owner = ownerId(ownerUserId);
     const version = identifier(versionId, 'versionId');
-    if (version === BUILTIN_CONFIG_VERSION_ID) {
-      return { snapshot: builtinSnapshot(), preview: false, draftRevision: null };
+    if (isBuiltinConfigVersionId(version)) {
+      return { snapshot: builtinSnapshot(version), preview: false, draftRevision: null };
     }
     const row = await firstRow(
       this.db,
@@ -388,7 +393,7 @@ export class D1ConfigRepository implements ConfigRepository {
 
   private async getPublishedVersion(owner: string, versionId: string): Promise<ConfigSnapshot | null> {
     const version = identifier(versionId, 'versionId');
-    if (version === BUILTIN_CONFIG_VERSION_ID) return builtinSnapshot();
+    if (isBuiltinConfigVersionId(version)) return builtinSnapshot(version);
     const row = await firstRow(
       this.db,
       `SELECT * FROM config_versions WHERE owner_user_id = ? AND version_id = ?`,

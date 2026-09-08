@@ -33,7 +33,11 @@ import {
   FeedbackNotFoundError,
   FeedbackRunNotFoundError,
 } from '../../lib/server/config';
-import { contentFromSnapshot } from '../../lib/server/config/defaults';
+import {
+  BUILTIN_CONFIG_VERSION_ID,
+  BUILTIN_CONFIG_VERSION_IDS,
+  contentFromSnapshot,
+} from '../../lib/server/config/defaults';
 import { D1ConversationRepository } from '../../lib/server/persistence/conversations';
 import { D1RunRepository } from '../../lib/server/persistence/runs';
 import {
@@ -526,9 +530,9 @@ void test('0000 populated D1 data survives additive 0001 migration and remains r
 
       const config = new D1ConfigRepository(db);
       const baseline = await config.read('legacy-owner');
-      assert.equal(baseline.active.versionId, 'builtin-v1');
+      assert.equal(baseline.active.versionId, BUILTIN_CONFIG_VERSION_ID);
       assert.equal(baseline.draft.revision, 0);
-      assert.equal(baseline.versions.length, 1);
+      assert.equal(baseline.versions.length, BUILTIN_CONFIG_VERSION_IDS.length);
     },
     { migrate: false },
   );
@@ -539,8 +543,8 @@ void test('owner isolation and draft/publish CAS preserve accepted content and i
     const config = new D1ConfigRepository(db);
     const initialA = await config.read(OWNER_A.userId);
     const initialB = await config.read(OWNER_B.userId);
-    assert.equal(initialA.active.versionId, 'builtin-v1');
-    assert.equal(initialB.active.versionId, 'builtin-v1');
+    assert.equal(initialA.active.versionId, BUILTIN_CONFIG_VERSION_ID);
+    assert.equal(initialB.active.versionId, BUILTIN_CONFIG_VERSION_ID);
 
     const saveRace = await Promise.allSettled([
       config.saveDraft(
@@ -594,7 +598,7 @@ void test('owner isolation and draft/publish CAS preserve accepted content and i
     const acceptedPublication = published[0]?.value;
     assert.ok(acceptedPublication);
     const firstVersionId = acceptedPublication.active.versionId;
-    assert.notEqual(firstVersionId, 'builtin-v1');
+    assert.notEqual(firstVersionId, BUILTIN_CONFIG_VERSION_ID);
     assert.equal(acceptedPublication.draft.revision, 2);
     assert.equal(
       acceptedPublication.active.prompts.RESPONSE_GENERATION,
@@ -641,7 +645,7 @@ void test('owner isolation and draft/publish CAS preserve accepted content and i
     );
     assert.equal(
       (await config.read(OWNER_B.userId)).active.versionId,
-      'builtin-v1',
+      BUILTIN_CONFIG_VERSION_ID,
     );
   });
 });
@@ -671,7 +675,7 @@ void test('preview snapshots are readable for reuse after a draft changes and st
     );
     assert.deepEqual(reread, preview.snapshot);
     const state = await config.read(OWNER_A.userId);
-    assert.equal(state.active.versionId, 'builtin-v1');
+    assert.equal(state.active.versionId, BUILTIN_CONFIG_VERSION_ID);
     assert.equal(
       state.versions.some(
         (version) => version.versionId === preview.snapshot.versionId,
