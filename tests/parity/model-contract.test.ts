@@ -5,14 +5,27 @@ import {
   DeepSeekProvider,
   MODEL_SCHEMAS,
   parseGroundedPlan,
+  type ModelMessage,
   type ModelRequest,
 } from '../../lib/agent/model';
-import { groundedPlanMessages } from '../../lib/agent/prompts';
+import {
+  decisionMessages,
+  groundedPlanMessages,
+  reviewMessages,
+  toolSelectionMessages,
+  understandingMessages,
+} from '../../lib/agent/prompts';
 import { ToolRegistry, defaultToolRegistrations } from '../../lib/agent/tools';
 import {
+  AGENT_ACTIONS,
   CLARIFICATION_TARGETS,
   GROUNDING_LIMITATIONS,
+  PRESENTATION_INTENTS,
+  PRIMARY_INTENTS,
+  REQUEST_TYPES,
+  RISK_SIGNALS,
   createInitialState,
+  type OpsAgentState,
 } from '../../lib/agent/types';
 
 const IDENTITY = {
@@ -25,12 +38,36 @@ const IDENTITY = {
   sourceContext: { channel: 'model-contract', user_id: 'model-contract-owner' },
 };
 
-function clarificationRequest(): ModelRequest {
-  const state = createInitialState({
+type PromptPayload = {
+  output_shape: Record<string, string>;
+  schema_rules: string[];
+};
+
+function promptState(): OpsAgentState {
+  return createInitialState({
     threadId: 'model-contract-thread',
     message: '我的工单提交失败了，请帮我看看。',
     identity: IDENTITY,
   });
+}
+
+function promptPayload(messages: ModelMessage[]): PromptPayload {
+  const systemMessage = messages.find((message) => message.role === 'system');
+  assert.ok(systemMessage);
+  assert.match(systemMessage.content, /independent schema_rules contract/);
+  const userMessage = messages.find((message) => message.role === 'user');
+  assert.ok(userMessage);
+  const payload = JSON.parse(userMessage.content) as PromptPayload;
+  assert.ok(Array.isArray(payload.schema_rules));
+  return payload;
+}
+
+function hasSchemaRule(payload: PromptPayload, fragment: string): boolean {
+  return payload.schema_rules.some((rule) => rule.includes(fragment));
+}
+
+function clarificationRequest(): ModelRequest {
+  const state = promptState();
   return {
     task: 'CLARIFICATION',
     profile: 'CHEAP',
@@ -57,36 +94,55 @@ function clarificationRequest(): ModelRequest {
   };
 }
 
-void test('ASK_USER prompt enumerates distinct limitation and clarification target values', () => {
-  const request = clarificationRequest();
-  const userMessage = request.messages.find(
-    (message) => message.role === 'user',
-  );
-  assert.ok(userMessage);
-  const payload = JSON.parse(userMessage.content) as {
-    output_shape: {
-      limitation: { allowed_values: string[]; rule: string };
-      clarification_target: { allowed_values: string[]; rule: string };
-    };
+void test('each model prompt carries explicit enum rules separate from output shape', () => {
+  const state = promptState();
+  const registry = new ToolRegistry(defaultToolRegistrations());
+  const failedExecution = {
+    toolName: 'work_order_query',
+    status: 'failed' as const,
+    output: null,
+    errorCode: 'TOOL_SELECTION_REJECTED',
+    errorMessage: null,
   };
 
-  assert.deepEqual(
-    payload.output_shape.limitation.allowed_values,
-    GROUNDING_LIMITATIONS,
+  const understanding = promptPayload(understandingMessages(state));
+  assert.deepEqual(understanding.output_shape, {
+    primary_intent: 'string enum',
+    request_type: 'string enum',
+    symptom: 'short string or null',
+    entities: 'finite JSON object',
+    risk_signal: 'string enum',
+    uncertainty: 'short string or null',
+  });
+  assert.ok(hasSchemaRule(understanding, PRIMARY_INTENTS.join(' | ')));
+  assert.ok(hasSchemaRule(understanding, REQUEST_TYPES.join(' | ')));
+  assert.ok(hasSchemaRule(understanding, RISK_SIGNALS.join(' | ')));
+
+  const decision = promptPayload(decisionMessages(state, registry));
+  assert.ok(hasSchemaRule(decision, AGENT_ACTIONS.join(' | ')));
+
+  const toolSelection = promptPayload(toolSelectionMessages(state, registry));
+  assert.ok(hasSchemaRule(toolSelection, registry.names().join(' | ')));
+
+  const review = promptPayload(
+    reviewMessages(state, failedExecution, registry),
   );
-  assert.match(payload.output_shape.limitation.rule, /EVIDENCE_INSUFFICIENT/);
-  assert.match(
-    payload.output_shape.limitation.rule,
-    /never copy clarification_target/,
+  assert.ok(hasSchemaRule(review, AGENT_ACTIONS.join(' | ')));
+
+  const clarification = promptPayload(
+    groundedPlanMessages(state, 'ASK_USER', registry),
   );
-  assert.deepEqual(
-    payload.output_shape.clarification_target.allowed_values,
-    CLARIFICATION_TARGETS,
+  assert.equal(clarification.output_shape.limitation, 'string enum');
+  assert.equal(clarification.output_shape.clarification_target, 'string enum');
+  assert.ok(hasSchemaRule(clarification, GROUNDING_LIMITATIONS.join(' | ')));
+  assert.ok(hasSchemaRule(clarification, CLARIFICATION_TARGETS.join(' | ')));
+  assert.ok(hasSchemaRule(clarification, 'separate scalar fields'));
+  assert.ok(hasSchemaRule(clarification, 'EVIDENCE_INSUFFICIENT'));
+
+  const response = promptPayload(
+    groundedPlanMessages(state, 'REPLY', registry),
   );
-  assert.match(
-    payload.output_shape.clarification_target.rule,
-    /only in clarification_target/,
-  );
+  assert.ok(hasSchemaRule(response, PRESENTATION_INTENTS.join(' | ')));
 });
 
 void test('strict clarification parsing rejects a clarification target used as a limitation', () => {

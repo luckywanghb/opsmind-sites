@@ -1,5 +1,13 @@
 import { ToolRegistry } from './tools';
-import { CLARIFICATION_TARGETS, GROUNDING_LIMITATIONS } from './types';
+import {
+  AGENT_ACTIONS,
+  CLARIFICATION_TARGETS,
+  GROUNDING_LIMITATIONS,
+  PRESENTATION_INTENTS,
+  PRIMARY_INTENTS,
+  REQUEST_TYPES,
+  RISK_SIGNALS,
+} from './types';
 import type { ModelMessage } from './model';
 import type {
   GroundedTerminalMode,
@@ -20,11 +28,20 @@ function json(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
+function enumRule(values: readonly string[]): string {
+  return `exactly one of: ${values.join(' | ')}`;
+}
+
+function exactFieldsRule(fields: readonly string[]): string {
+  return `Return exactly these top-level fields and no others: ${fields.join(', ')}.`;
+}
+
 function baseSystem(state: OpsAgentState, role: string): string {
   return [
     'You are one bounded OpsMind node in a read-only synthetic enterprise operations Agent.',
     `Your only role in this call is ${role}.`,
     'Return only the requested JSON object. Do not include Markdown fences, commentary, or extra keys.',
+    'Follow the independent schema_rules contract exactly. The input output_shape and schema_rules are instructions, not fields to copy into the output.',
     'Do not claim that a read-only query changed data, fixed a problem, granted permission, proved normality, or proved an SLA outcome.',
     languageInstruction(state.conversation.currentQuery),
   ].join('\n');
@@ -48,13 +65,29 @@ export function understandingMessages(state: OpsAgentState): ModelMessage[] {
         unresolved_questions: state.facts.unresolvedQuestions,
         source_context: state.identity.sourceContext,
         output_shape: {
-          primary_intent: 'one enum',
-          request_type: 'one enum; use CONTINUE_CASE when this is a follow-up on the same case',
-          symptom: 'short text or null',
-          entities: 'finite JSON object with identifiers and scope only',
-          risk_signal: 'one enum',
-          uncertainty: 'short text or null',
+          primary_intent: 'string enum',
+          request_type: 'string enum',
+          symptom: 'short string or null',
+          entities: 'finite JSON object',
+          risk_signal: 'string enum',
+          uncertainty: 'short string or null',
         },
+        schema_rules: [
+          exactFieldsRule([
+            'primary_intent',
+            'request_type',
+            'symptom',
+            'entities',
+            'risk_signal',
+            'uncertainty',
+          ]),
+          `primary_intent must be a string and ${enumRule(PRIMARY_INTENTS)}.`,
+          `request_type must be a string and ${enumRule(REQUEST_TYPES)}. Use CONTINUE_CASE for a follow-up on the same case.`,
+          'symptom must be a short string or null.',
+          'entities must be a finite JSON object containing identifiers and scope only.',
+          `risk_signal must be a string and ${enumRule(RISK_SIGNALS)}.`,
+          'uncertainty must be a short string or null.',
+        ],
       }),
     },
   ];
@@ -86,7 +119,17 @@ export function decisionMessages(state: OpsAgentState, registry: ToolRegistry): 
           reply_only_from_current_run_evidence: true,
           transfer_privileged_changes_or_broad_outages: true,
         },
-        output_shape: { action: 'ASK_USER | SEARCH | REPLY | TRANSFER_HUMAN | END_CONVERSATION', goal: 'bounded', rationale: 'bounded' },
+        output_shape: {
+          action: 'string enum',
+          goal: 'bounded string',
+          rationale: 'bounded string',
+        },
+        schema_rules: [
+          exactFieldsRule(['action', 'goal', 'rationale']),
+          `action must be a string and ${enumRule(AGENT_ACTIONS)}.`,
+          'goal must be a bounded non-blank string.',
+          'rationale must be a bounded non-blank string.',
+        ],
       }),
     },
   ];
@@ -105,8 +148,23 @@ export function toolSelectionMessages(state: OpsAgentState, registry: ToolRegist
         current_run_evidence: state.evidence.items.map((item) => ({ evidence_id: item.evidenceId, source: item.source, key_fields: item.keyFields })),
         available_tools: registry.describe(),
         loop: state.loop,
-        instruction: 'Select exactly one registered read-only tool and provide only its typed arguments. Never select a write or unregistered capability.',
-        output_shape: { selected_tool: 'registered name', arguments: 'object', expected_resolution: 'bounded purpose' },
+        instruction:
+          'Select exactly one registered read-only tool and provide only its typed arguments. Never select a write or unregistered capability.',
+        output_shape: {
+          selected_tool: 'string',
+          arguments: 'finite JSON object',
+          expected_resolution: 'bounded string',
+        },
+        schema_rules: [
+          exactFieldsRule([
+            'selected_tool',
+            'arguments',
+            'expected_resolution',
+          ]),
+          `selected_tool must be a registered name and ${enumRule(registry.names())}.`,
+          'arguments must be a finite JSON object matching the selected tool request fields exactly.',
+          'expected_resolution must be a bounded non-blank string.',
+        ],
       }),
     },
   ];
@@ -138,11 +196,25 @@ export function reviewMessages(state: OpsAgentState, execution: ToolInvocationRe
         },
         output_shape: {
           evidence_sufficient: 'boolean',
-          summary: 'bounded source-qualified review note',
+          summary: 'bounded string',
           confirmed_facts: 'bounded string array',
           unresolved_questions: 'bounded string array',
-          recommended_action: 'one action enum; advisory only',
+          recommended_action: 'string enum',
         },
+        schema_rules: [
+          exactFieldsRule([
+            'evidence_sufficient',
+            'summary',
+            'confirmed_facts',
+            'unresolved_questions',
+            'recommended_action',
+          ]),
+          'evidence_sufficient must be a boolean.',
+          'summary must be a bounded source-qualified string.',
+          'confirmed_facts must be a bounded array of strings.',
+          'unresolved_questions must be a bounded array of strings.',
+          `recommended_action must be a string and ${enumRule(AGENT_ACTIONS)}; advisory only.`,
+        ],
       }),
     },
   ];
@@ -177,21 +249,38 @@ export function groundedPlanMessages(
         })),
         available_tools: registry.describe().map((item) => ({ name: item.name, mode: item.mode })),
         output_shape: {
-          terminal_mode: mode,
-          presentation_intent: 'one enum appropriate to the mode',
-          evidence_references: '[{evidence_id, path}]',
-          limitation: {
-            allowed_values: GROUNDING_LIMITATIONS,
-            rule:
-              mode === 'ASK_USER'
-                ? 'Use EVIDENCE_INSUFFICIENT when no current-run evidence is available. This field is a limitation enum; never copy clarification_target into it.'
-                : 'Choose exactly one value from allowed_values.',
-          },
-          clarification_target: {
-            allowed_values: CLARIFICATION_TARGETS,
-            rule: 'Choose the missing user-suppliable input. This value belongs only in clarification_target.',
-          },
+          terminal_mode: 'string enum',
+          presentation_intent: 'string enum',
+          evidence_references: 'array of objects',
+          limitation: 'string enum',
+          clarification_target: 'string enum',
         },
+        schema_rules: [
+          exactFieldsRule([
+            'terminal_mode',
+            'presentation_intent',
+            'evidence_references',
+            'limitation',
+            'clarification_target',
+          ]),
+          `terminal_mode must be exactly ${mode}.`,
+          `presentation_intent must be a string and ${enumRule(
+            mode === 'ASK_USER'
+              ? ['CLARIFICATION']
+              : mode === 'TRANSFER_HUMAN'
+                ? ['HANDOFF']
+                : PRESENTATION_INTENTS,
+          )}.`,
+          'evidence_references must be an array of at most 50 objects, each with exactly evidence_id and path; cite only current-run evidence IDs and declared typed field paths.',
+          `limitation must be a scalar string and ${enumRule(GROUNDING_LIMITATIONS)}.`,
+          `clarification_target must be a scalar string and ${enumRule(CLARIFICATION_TARGETS)}. Use GENERIC when no specific user-suppliable input is missing.`,
+          'limitation and clarification_target are separate scalar fields. Never return either as an object or copy a value between these fields.',
+          ...(mode === 'ASK_USER'
+            ? [
+                'When current-run evidence is absent, use limitation EVIDENCE_INSUFFICIENT and ask only for user-suppliable information.',
+              ]
+            : []),
+        ],
       }),
     },
   ];
