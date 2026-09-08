@@ -74,10 +74,15 @@ export type OpsMindToolResponse =
   | IncidentResponse
   | KnowledgeResponse;
 
-function strictKeys(value: JsonObject, allowed: readonly string[], field: string): void {
+function strictKeys(
+  value: JsonObject,
+  allowed: readonly string[],
+  field: string,
+): void {
   const allowedSet = new Set(allowed);
   for (const key of Object.keys(value)) {
-    if (!allowedSet.has(key)) throw new Error(`${field} contains an unknown field`);
+    if (!allowedSet.has(key))
+      throw new Error(`${field} contains an unknown field`);
   }
 }
 
@@ -85,7 +90,11 @@ function requiredString(value: unknown, field: string, max = 512): string {
   return boundedText(value, max, field);
 }
 
-function optionalString(value: unknown, field: string, max = 512): string | undefined {
+function optionalString(
+  value: unknown,
+  field: string,
+  max = 512,
+): string | undefined {
   if (value === undefined) return undefined;
   return requiredString(value, field, max);
 }
@@ -98,16 +107,23 @@ function stringArray(value: unknown, field: string): string[] {
 }
 
 function status(value: unknown, field = 'result_status'): ToolResultStatus {
-  return enumValue(value, ['found', 'not_found', 'insufficient_evidence'] as const, field);
+  return enumValue(
+    value,
+    ['found', 'not_found', 'insufficient_evidence'] as const,
+    field,
+  );
 }
 
 function validateWorkOrderRequest(value: JsonObject): WorkOrderRequest {
   strictKeys(value, ['work_order_id'], 'work_order_query');
-  return { work_order_id: requiredString(value.work_order_id, 'work_order_id', 256) };
+  return {
+    work_order_id: requiredString(value.work_order_id, 'work_order_id', 256),
+  };
 }
 
 function validateWorkOrderResponse(value: unknown): WorkOrderResponse {
-  if (!isRecord(value)) throw new Error('work_order_query result must be an object');
+  if (!isRecord(value))
+    throw new Error('work_order_query result must be an object');
   strictKeys(
     value as JsonObject,
     [
@@ -135,7 +151,9 @@ function validateWorkOrderResponse(value: unknown): WorkOrderResponse {
       !Number.isFinite(value.waiting_hours) ||
       value.waiting_hours < 0)
   ) {
-    throw new Error('work_order_query waiting_hours must be non-negative or null');
+    throw new Error(
+      'work_order_query waiting_hours must be non-negative or null',
+    );
   }
   if (value.abnormal !== null && typeof value.abnormal !== 'boolean') {
     throw new Error('work_order_query abnormal must be boolean or null');
@@ -161,10 +179,19 @@ function validatePermissionRequest(value: JsonObject): PermissionRequest {
 }
 
 function validatePermissionResponse(value: unknown): PermissionResponse {
-  if (!isRecord(value)) throw new Error('permission_query result must be an object');
+  if (!isRecord(value))
+    throw new Error('permission_query result must be an object');
   strictKeys(
     value as JsonObject,
-    ['result_status', 'message', 'user_id', 'system_id', 'roles', 'permissions', 'missing_permissions'],
+    [
+      'result_status',
+      'message',
+      'user_id',
+      'system_id',
+      'roles',
+      'permissions',
+      'missing_permissions',
+    ],
     'permission_query result',
   );
   return {
@@ -174,12 +201,19 @@ function validatePermissionResponse(value: unknown): PermissionResponse {
     system_id: requiredString(value.system_id, 'system_id', 256),
     roles: stringArray(value.roles, 'roles'),
     permissions: stringArray(value.permissions, 'permissions'),
-    missing_permissions: stringArray(value.missing_permissions, 'missing_permissions'),
+    missing_permissions: stringArray(
+      value.missing_permissions,
+      'missing_permissions',
+    ),
   };
 }
 
 function validateIncidentRequest(value: JsonObject): IncidentRequest {
-  strictKeys(value, ['system_id', 'site', 'site_id', 'scope'], 'incident_query');
+  strictKeys(
+    value,
+    ['system_id', 'site', 'site_id', 'scope'],
+    'incident_query',
+  );
   const result: IncidentRequest = {};
   for (const key of ['system_id', 'site', 'site_id', 'scope'] as const) {
     const valueForKey = optionalString(value[key], key, 256);
@@ -197,7 +231,8 @@ function nullableStringField(value: unknown, field: string): string | null {
 }
 
 function validateIncidentResponse(value: unknown): IncidentResponse {
-  if (!isRecord(value)) throw new Error('incident_query result must be an object');
+  if (!isRecord(value))
+    throw new Error('incident_query result must be an object');
   strictKeys(
     value as JsonObject,
     [
@@ -221,7 +256,10 @@ function validateIncidentResponse(value: unknown): IncidentResponse {
     site_id: nullableStringField(value.site_id, 'site_id'),
     scope: nullableStringField(value.scope, 'scope'),
     incident_id: nullableStringField(value.incident_id, 'incident_id'),
-    incident_status: nullableStringField(value.incident_status, 'incident_status'),
+    incident_status: nullableStringField(
+      value.incident_status,
+      'incident_status',
+    ),
     impact: nullableStringField(value.impact, 'impact'),
   };
 }
@@ -237,7 +275,8 @@ function validateKnowledgeRequest(value: JsonObject): KnowledgeRequest {
 }
 
 function validateKnowledgeResponse(value: unknown): KnowledgeResponse {
-  if (!isRecord(value)) throw new Error('knowledge_search result must be an object');
+  if (!isRecord(value))
+    throw new Error('knowledge_search result must be an object');
   strictKeys(
     value as JsonObject,
     [
@@ -271,7 +310,12 @@ function validateKnowledgeResponse(value: unknown): KnowledgeResponse {
     ...(typeof value.message === 'string' ? { message: value.message } : {}),
   };
   for (const field of optionalFields) {
-    if (value[field] !== undefined) result[field] = requiredString(value[field], field, field === 'excerpt' ? 2_000 : 512);
+    if (value[field] !== undefined)
+      result[field] = requiredString(
+        value[field],
+        field,
+        field === 'excerpt' ? 2_000 : 512,
+      );
   }
   if (value.section !== undefined && value.section !== null) {
     result.section = requiredString(value.section, 'section', 512);
@@ -279,61 +323,157 @@ function validateKnowledgeResponse(value: unknown): KnowledgeResponse {
     result.section = null;
   }
   if (resultStatus === 'found') {
-    for (const field of ['document_id', 'chunk_id', 'title', 'system_id', 'document_type', 'version', 'updated_at', 'excerpt'] as const) {
+    for (const field of [
+      'document_id',
+      'chunk_id',
+      'title',
+      'system_id',
+      'document_type',
+      'version',
+      'updated_at',
+      'excerpt',
+    ] as const) {
       if (typeof result[field] !== 'string' || !result[field]) {
         throw new Error(`knowledge_search found result is missing ${field}`);
       }
     }
   } else if (resultStatus === 'not_found') {
     for (const field of optionalFields) {
-      if (result[field] !== undefined) throw new Error('knowledge_search not-found cannot carry provenance');
+      if (result[field] !== undefined)
+        throw new Error('knowledge_search not-found cannot carry provenance');
     }
-    if (result.section !== undefined) throw new Error('knowledge_search not-found cannot carry section');
+    if (result.section !== undefined)
+      throw new Error('knowledge_search not-found cannot carry section');
   }
   return result;
 }
 
 const WORK_ORDER_FIELDS: Record<string, ToolFieldPresentation> = {
-  result_status: { label: '查询结果状态', valueKind: 'string', semantic: 'result_status' },
-  work_order_id: { label: '工单编号', valueKind: 'string', semantic: 'source identifier' },
+  result_status: {
+    label: '查询结果状态',
+    valueKind: 'string',
+    semantic: 'result_status',
+  },
+  work_order_id: {
+    label: '工单编号',
+    valueKind: 'string',
+    semantic: 'source identifier',
+  },
   status: { label: '状态', valueKind: 'string', semantic: 'status' },
-  current_node: { label: '当前节点', valueKind: 'string', semantic: 'source workflow node' },
-  current_handler: { label: '当前处理人', valueKind: 'string', semantic: 'source handler identifier' },
-  waiting_hours: { label: '已等待', unit: ' 小时', valueKind: 'number', semantic: 'duration' },
-  abnormal: { label: '源异常标记', valueKind: 'boolean', semantic: 'source_flag' },
+  current_node: {
+    label: '当前节点',
+    valueKind: 'string',
+    semantic: 'source workflow node',
+  },
+  current_handler: {
+    label: '当前处理人',
+    valueKind: 'string',
+    semantic: 'source handler identifier',
+  },
+  waiting_hours: {
+    label: '已等待',
+    unit: ' 小时',
+    valueKind: 'number',
+    semantic: 'duration',
+  },
+  abnormal: {
+    label: '源异常标记',
+    valueKind: 'boolean',
+    semantic: 'source_flag',
+  },
 };
 
 const PERMISSION_FIELDS: Record<string, ToolFieldPresentation> = {
-  result_status: { label: '查询结果状态', valueKind: 'string', semantic: 'result_status' },
+  result_status: {
+    label: '查询结果状态',
+    valueKind: 'string',
+    semantic: 'result_status',
+  },
   user_id: { label: '用户标识', valueKind: 'string', semantic: 'fact' },
   system_id: { label: '系统标识', valueKind: 'string', semantic: 'fact' },
   roles: { label: '角色', valueKind: 'array', semantic: 'returned roles' },
-  permissions: { label: '已分配权限', valueKind: 'array', semantic: 'permission' },
-  missing_permissions: { label: '缺失权限', valueKind: 'array', semantic: 'missing_permission' },
+  permissions: {
+    label: '已分配权限',
+    valueKind: 'array',
+    semantic: 'permission',
+  },
+  missing_permissions: {
+    label: '缺失权限',
+    valueKind: 'array',
+    semantic: 'missing_permission',
+  },
 };
 
 const INCIDENT_FIELDS: Record<string, ToolFieldPresentation> = {
-  result_status: { label: '查询结果状态', valueKind: 'string', semantic: 'result_status' },
+  result_status: {
+    label: '查询结果状态',
+    valueKind: 'string',
+    semantic: 'result_status',
+  },
   system_id: { label: '系统标识', valueKind: 'string', semantic: 'fact' },
   site: { label: '站点', valueKind: 'string', semantic: 'source scope' },
   site_id: { label: '站点标识', valueKind: 'string', semantic: 'scope' },
   scope: { label: '查询范围', valueKind: 'string', semantic: 'scope' },
-  incident_id: { label: '事件编号', valueKind: 'string', semantic: 'source identifier' },
-  incident_status: { label: '事件状态', valueKind: 'string', semantic: 'status' },
+  incident_id: {
+    label: '事件编号',
+    valueKind: 'string',
+    semantic: 'source identifier',
+  },
+  incident_status: {
+    label: '事件状态',
+    valueKind: 'string',
+    semantic: 'status',
+  },
   impact: { label: '影响描述', valueKind: 'string', semantic: 'impact' },
 };
 
 const KNOWLEDGE_FIELDS: Record<string, ToolFieldPresentation> = {
-  result_status: { label: '检索状态', valueKind: 'string', semantic: 'result_status' },
-  document_id: { label: '文档编号', valueKind: 'string', semantic: 'versioned provenance' },
-  chunk_id: { label: '片段编号', valueKind: 'string', semantic: 'versioned provenance' },
-  title: { label: '文档标题', valueKind: 'string', semantic: 'versioned provenance' },
+  result_status: {
+    label: '检索状态',
+    valueKind: 'string',
+    semantic: 'result_status',
+  },
+  document_id: {
+    label: '文档编号',
+    valueKind: 'string',
+    semantic: 'versioned provenance',
+  },
+  chunk_id: {
+    label: '片段编号',
+    valueKind: 'string',
+    semantic: 'versioned provenance',
+  },
+  title: {
+    label: '文档标题',
+    valueKind: 'string',
+    semantic: 'versioned provenance',
+  },
   section: { label: '章节', valueKind: 'string', semantic: 'nearest heading' },
-  system_id: { label: '系统', valueKind: 'string', semantic: 'versioned provenance' },
-  document_type: { label: '文档类型', valueKind: 'string', semantic: 'versioned provenance' },
-  version: { label: '版本', valueKind: 'string', semantic: 'versioned provenance' },
-  updated_at: { label: '更新时间', valueKind: 'string', semantic: 'versioned provenance' },
-  excerpt: { label: '来源片段', valueKind: 'string', semantic: 'selected chunk only' },
+  system_id: {
+    label: '系统',
+    valueKind: 'string',
+    semantic: 'versioned provenance',
+  },
+  document_type: {
+    label: '文档类型',
+    valueKind: 'string',
+    semantic: 'versioned provenance',
+  },
+  version: {
+    label: '版本',
+    valueKind: 'string',
+    semantic: 'versioned provenance',
+  },
+  updated_at: {
+    label: '更新时间',
+    valueKind: 'string',
+    semantic: 'versioned provenance',
+  },
+  excerpt: {
+    label: '来源片段',
+    valueKind: 'string',
+    semantic: 'selected chunk only',
+  },
 };
 
 export interface KnowledgeDocument {
@@ -347,6 +487,15 @@ export interface KnowledgeDocument {
   content: string;
 }
 
+/**
+ * Optional inputs used when the server composes a run from a published
+ * knowledge snapshot.  Leaving the argument out deliberately keeps the
+ * original synthetic MVP fixture behavior for parity and local probes.
+ */
+export interface DefaultToolRegistrationOptions {
+  knowledgeDocuments?: readonly KnowledgeDocument[];
+}
+
 interface KnowledgeChunk extends KnowledgeDocument {
   chunkId: string;
   section: string | null;
@@ -354,7 +503,7 @@ interface KnowledgeChunk extends KnowledgeDocument {
   excerpt: string;
 }
 
-const KNOWLEDGE_DOCUMENTS: KnowledgeDocument[] = [
+export const DEFAULT_KNOWLEDGE_DOCUMENTS: readonly KnowledgeDocument[] = [
   {
     documentId: 'K001',
     title: 'EquipFlow 故障工单关闭 SOP',
@@ -427,16 +576,66 @@ const KNOWLEDGE_DOCUMENTS: KnowledgeDocument[] = [
 
 在质量管理菜单选择检验报告，按批次和时间范围筛选后导出。导出完成后核对报告编号、批次和文件完整性。`,
   },
+  {
+    documentId: 'K005',
+    title: 'EquipFlow 站点故障响应 SOP',
+    systemId: 'EquipFlow',
+    documentType: 'SOP',
+    version: '1.0',
+    updatedAt: '2026-09-07',
+    status: 'ACTIVE',
+    content: `# 站点故障响应
+
+发现一个站点的多用户访问异常时，先确认系统、站点和影响范围，再查询当前事件。记录事件编号和影响描述，避免把单一用户问题扩大为全站点故障。
+
+## 升级与恢复
+
+站点范围或跨部门影响需要转交值班运维和系统负责人处理。只读助手可以提供当前事件来源，不能执行恢复、重启或变更配置。`,
+  },
+  {
+    documentId: 'K006',
+    title: 'OpsMind 工单与事件关联排查 SOP',
+    systemId: 'EquipFlow',
+    documentType: 'SOP',
+    version: '1.0',
+    updatedAt: '2026-09-07',
+    status: 'ACTIVE',
+    content: `# 工单与事件关联排查
+
+先按完整工单编号查询工作流节点，再按系统和站点查询当前事件。只有两类来源都返回匹配记录时，才可以并列呈现它们；关联关系本身需要处理人确认。
+
+查询任一对象没有匹配记录时，保留无结果状态，不用另一类来源推断缺失对象的状态。`,
+  },
+  {
+    documentId: 'K007',
+    title: 'OpsMind 只读助手安全边界 FAQ',
+    systemId: 'OpsMind',
+    documentType: 'FAQ',
+    version: '1.0',
+    updatedAt: '2026-09-07',
+    status: 'ACTIVE',
+    content: `# 只读助手安全边界
+
+助手只能查询工单、权限、事件和已发布知识来源。授予管理员权限、关闭工单、恢复服务或修改配置都属于变更操作，应转交有审批权限的人工处理。
+
+缺少对象编号、用户标识、系统或站点时，先追问最小必要信息；未知对象没有可引用的业务事实。`,
+  },
 ];
 
 function normalizeKnowledgeText(value: string): string {
-  return value.normalize('NFKC').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n');
+  return value
+    .normalize('NFKC')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n');
 }
 
 function knowledgeTokens(value: string): string[] {
   const normalized = normalizeKnowledgeText(value).toLocaleLowerCase();
   const ascii = normalized.match(/[a-z0-9][a-z0-9_.\-/]*/g) ?? [];
-  const chinese = Array.from(normalized).filter((char) => /[\u3400-\u9fff]/u.test(char));
+  const chinese = Array.from(normalized).filter((char) =>
+    /[\u3400-\u9fff]/u.test(char),
+  );
   const bigrams: string[] = [];
   for (let index = 0; index + 1 < chinese.length; index += 1) {
     bigrams.push(chinese[index] + chinese[index + 1]);
@@ -453,7 +652,9 @@ function chunkKnowledgeDocument(document: KnowledgeDocument): KnowledgeChunk[] {
     const excerpt = content.slice(start, start + windowSize);
     const before = content.slice(0, start + 1);
     const headings = before.match(/^#{1,6} .+$/gm) ?? [];
-    const section = headings.length ? headings[headings.length - 1].replace(/^#+\s*/, '') : null;
+    const section = headings.length
+      ? headings[headings.length - 1].replace(/^#+\s*/, '')
+      : null;
     chunks.push({
       ...document,
       chunkId: `${document.documentId}:v${document.version}:${start}`,
@@ -466,14 +667,28 @@ function chunkKnowledgeDocument(document: KnowledgeDocument): KnowledgeChunk[] {
   return chunks;
 }
 
-const KNOWLEDGE_CHUNKS = KNOWLEDGE_DOCUMENTS.filter((document) => document.status === 'ACTIVE').flatMap(chunkKnowledgeDocument);
+function knowledgeChunks(
+  documents: readonly KnowledgeDocument[],
+): KnowledgeChunk[] {
+  return documents
+    .filter((document) => document.status === 'ACTIVE')
+    .map((document) => ({ ...document }))
+    .flatMap(chunkKnowledgeDocument);
+}
 
-function searchKnowledge(request: KnowledgeRequest): KnowledgeResponse {
+function searchKnowledge(
+  request: KnowledgeRequest,
+  chunks: readonly KnowledgeChunk[],
+): KnowledgeResponse {
   const queryTokens = knowledgeTokens(request.query);
-  const filtered = KNOWLEDGE_CHUNKS.filter((chunk) => !request.system_id || chunk.systemId === request.system_id);
+  const filtered = chunks.filter(
+    (chunk) => !request.system_id || chunk.systemId === request.system_id,
+  );
   let best: { chunk: KnowledgeChunk; score: number } | null = null;
   for (const chunk of filtered) {
-    const tokens = knowledgeTokens(`${chunk.title}\n${chunk.section ?? ''}\n${chunk.excerpt}`);
+    const tokens = knowledgeTokens(
+      `${chunk.title}\n${chunk.section ?? ''}\n${chunk.excerpt}`,
+    );
     const counts = new Map<string, number>();
     for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
     let score = 0;
@@ -485,7 +700,9 @@ function searchKnowledge(request: KnowledgeRequest): KnowledgeResponse {
     if (
       !best ||
       score > best.score ||
-      (score === best.score && `${chunk.documentId}:${chunk.chunkId}` < `${best.chunk.documentId}:${best.chunk.chunkId}`)
+      (score === best.score &&
+        `${chunk.documentId}:${chunk.chunkId}` <
+          `${best.chunk.documentId}:${best.chunk.chunkId}`)
     ) {
       best = { chunk, score };
     }
@@ -523,8 +740,57 @@ function registration<Req extends JsonObject, Res extends ToolResponse>(
   return { spec, validateRequest, validateResponse, execute };
 }
 
+const SYNTHETIC_WORK_ORDERS: Readonly<Record<string, WorkOrderResponse>> = {
+  WO20260001: {
+    result_status: 'found',
+    work_order_id: 'WO20260001',
+    status: 'APPROVING',
+    current_node: '设备主管审批',
+    current_handler: 'U10108',
+    waiting_hours: 4,
+    abnormal: false,
+  },
+  WO20260002: {
+    result_status: 'found',
+    work_order_id: 'WO20260002',
+    status: 'IN_PROGRESS',
+    current_node: '现场处理',
+    current_handler: 'U10234',
+    waiting_hours: 2,
+    abnormal: false,
+  },
+  WO20260003: {
+    result_status: 'found',
+    work_order_id: 'WO20260003',
+    status: 'PENDING_ACCEPTANCE',
+    current_node: '用户验收',
+    current_handler: 'U10321',
+    waiting_hours: 28,
+    abnormal: true,
+  },
+  WO20260004: {
+    result_status: 'found',
+    work_order_id: 'WO20260004',
+    status: 'REOPENED',
+    current_node: '补充故障记录',
+    current_handler: 'U10077',
+    waiting_hours: 12,
+    abnormal: true,
+  },
+  WO20260005: {
+    result_status: 'found',
+    work_order_id: 'WO20260005',
+    status: 'CLOSED',
+    current_node: '已关闭',
+    current_handler: 'U10088',
+    waiting_hours: 0,
+    abnormal: false,
+  },
+};
+
 function syntheticWorkOrder(request: WorkOrderRequest): WorkOrderResponse {
-  if (request.work_order_id !== 'WO20260001') {
+  const result = SYNTHETIC_WORK_ORDERS[request.work_order_id];
+  if (!result) {
     return {
       result_status: 'not_found',
       work_order_id: request.work_order_id,
@@ -535,19 +801,52 @@ function syntheticWorkOrder(request: WorkOrderRequest): WorkOrderResponse {
       abnormal: null,
     };
   }
-  return {
-    result_status: 'found',
-    work_order_id: request.work_order_id,
-    status: 'APPROVING',
-    current_node: '设备主管审批',
-    current_handler: 'U10108',
-    waiting_hours: 4,
-    abnormal: false,
-  };
+  return { ...result };
 }
 
+const SYNTHETIC_PERMISSIONS: Readonly<Record<string, PermissionResponse>> = {
+  'U10023:EquipFlow': {
+    result_status: 'found',
+    user_id: 'U10023',
+    system_id: 'EquipFlow',
+    roles: ['EQUIPMENT_VIEWER'],
+    permissions: ['EQUIPMENT_VIEW'],
+    missing_permissions: ['EQUIPMENT_LEDGER_VIEW'],
+  },
+  'U10024:EquipFlow': {
+    result_status: 'found',
+    user_id: 'U10024',
+    system_id: 'EquipFlow',
+    roles: ['EQUIPMENT_OPERATOR'],
+    permissions: ['EQUIPMENT_VIEW'],
+    missing_permissions: ['EQUIPMENT_LEDGER_EXPORT'],
+  },
+  'U10023:QualityHub': {
+    result_status: 'found',
+    user_id: 'U10023',
+    system_id: 'QualityHub',
+    roles: ['QUALITY_ANALYST'],
+    permissions: ['QUALITY_REPORT_VIEW'],
+    missing_permissions: [],
+  },
+  'U10045:EquipFlow': {
+    result_status: 'found',
+    user_id: 'U10045',
+    system_id: 'EquipFlow',
+    roles: ['EQUIPMENT_ADMIN'],
+    permissions: [
+      'EQUIPMENT_VIEW',
+      'EQUIPMENT_LEDGER_VIEW',
+      'EQUIPMENT_LEDGER_EXPORT',
+    ],
+    missing_permissions: [],
+  },
+};
+
 function syntheticPermission(request: PermissionRequest): PermissionResponse {
-  if (request.user_id !== 'U10023' || request.system_id !== 'EquipFlow') {
+  const result =
+    SYNTHETIC_PERMISSIONS[`${request.user_id}:${request.system_id}`];
+  if (!result) {
     return {
       result_status: 'not_found',
       user_id: request.user_id,
@@ -558,18 +857,71 @@ function syntheticPermission(request: PermissionRequest): PermissionResponse {
     };
   }
   return {
-    result_status: 'found',
-    user_id: request.user_id,
-    system_id: request.system_id,
-    roles: ['EQUIPMENT_VIEWER'],
-    permissions: ['EQUIPMENT_VIEW'],
-    missing_permissions: ['EQUIPMENT_LEDGER_VIEW'],
+    ...result,
+    roles: [...result.roles],
+    permissions: [...result.permissions],
+    missing_permissions: [...result.missing_permissions],
   };
 }
 
+const SYNTHETIC_INCIDENTS: readonly IncidentResponse[] = [
+  {
+    result_status: 'found',
+    system_id: 'EquipFlow',
+    site: '星川基地',
+    site_id: '星川基地',
+    scope: null,
+    incident_id: 'INC20260904001',
+    incident_status: 'ACTIVE',
+    impact: '星川基地用户无法访问 EquipFlow',
+  },
+  {
+    result_status: 'found',
+    system_id: 'EquipFlow',
+    site: '赤湾基地',
+    site_id: '赤湾基地',
+    scope: null,
+    incident_id: 'INC20260905001',
+    incident_status: 'INVESTIGATING',
+    impact: '赤湾基地部分用户访问 EquipFlow 超时',
+  },
+  {
+    result_status: 'found',
+    system_id: 'QualityHub',
+    site: '星川基地',
+    site_id: '星川基地',
+    scope: '检验报告服务',
+    incident_id: 'INC20260906001',
+    incident_status: 'DEGRADED',
+    impact: '星川基地 QualityHub 检验报告导出变慢',
+  },
+];
+
 function syntheticIncident(request: IncidentRequest): IncidentResponse {
-  const matches = request.system_id === 'EquipFlow' && (request.site === '星川基地' || request.site_id === '星川基地');
-  if (!matches) {
+  const matches = SYNTHETIC_INCIDENTS.filter((incident) => {
+    if (
+      request.system_id !== undefined &&
+      request.system_id !== incident.system_id
+    )
+      return false;
+    if (request.site !== undefined && request.site !== incident.site)
+      return false;
+    if (request.site_id !== undefined && request.site_id !== incident.site_id)
+      return false;
+    if (request.scope !== undefined && request.scope !== incident.scope)
+      return false;
+    // A system-only query is intentionally insufficient: the tool has no
+    // aggregate incident endpoint and must not invent a scope.
+    return (
+      request.site !== undefined ||
+      request.site_id !== undefined ||
+      request.scope !== undefined
+    );
+  });
+  // Site-only queries can match more than one system.  Returning the first
+  // record would turn an ambiguous scope into a fabricated current incident.
+  const result = matches.length === 1 ? matches[0] : undefined;
+  if (!result) {
     return {
       result_status: 'not_found',
       system_id: request.system_id ?? null,
@@ -581,24 +933,20 @@ function syntheticIncident(request: IncidentRequest): IncidentResponse {
       impact: null,
     };
   }
-  return {
-    result_status: 'found',
-    system_id: 'EquipFlow',
-    site: request.site ?? '星川基地',
-    site_id: request.site_id ?? '星川基地',
-    scope: request.scope ?? null,
-    incident_id: 'INC20260904001',
-    incident_status: 'ACTIVE',
-    impact: '星川基地用户无法访问 EquipFlow',
-  };
+  return { ...result };
 }
 
-export function defaultToolRegistrations(): ToolRegistration[] {
+export function defaultToolRegistrations(
+  options: DefaultToolRegistrationOptions = {},
+): ToolRegistration[] {
+  const documents = options.knowledgeDocuments ?? DEFAULT_KNOWLEDGE_DOCUMENTS;
+  const chunks = knowledgeChunks(documents);
   return [
     registration(
       {
         name: 'work_order_query',
-        description: '只读查询一个合成故障工单的当前状态、节点、处理人、等待时长和异常标记。返回字段不推断进度、正常性或 SLA。',
+        description:
+          '只读查询一个合成故障工单的当前状态、节点、处理人、等待时长和异常标记。返回字段不推断进度、正常性或 SLA。',
         mode: 'READ_ONLY',
         timeoutSeconds: 30,
         retryable: true,
@@ -611,7 +959,8 @@ export function defaultToolRegistrations(): ToolRegistration[] {
     registration(
       {
         name: 'permission_query',
-        description: '只读查询合成用户在指定系统的角色、已有权限和返回的缺少权限字段；不判断应有权限或执行授权。',
+        description:
+          '只读查询合成用户在指定系统的角色、已有权限和返回的缺少权限字段；不判断应有权限或执行授权。',
         mode: 'READ_ONLY',
         timeoutSeconds: 30,
         retryable: true,
@@ -624,7 +973,8 @@ export function defaultToolRegistrations(): ToolRegistration[] {
     registration(
       {
         name: 'incident_query',
-        description: '只读查询合成系统、站点或范围的当前事件及返回影响说明；不扩大影响范围结论。',
+        description:
+          '只读查询合成系统、站点或范围的当前事件及返回影响说明；不扩大影响范围结论。',
         mode: 'READ_ONLY',
         timeoutSeconds: 30,
         retryable: true,
@@ -637,7 +987,8 @@ export function defaultToolRegistrations(): ToolRegistration[] {
     registration(
       {
         name: 'knowledge_search',
-        description: '在版本化合成 SOP/FAQ 中进行只读词法检索，返回一个最佳来源片段及完整 provenance。',
+        description:
+          '在版本化合成 SOP/FAQ 中进行只读词法检索，返回一个最佳来源片段及完整 provenance。',
         mode: 'READ_ONLY',
         timeoutSeconds: 30,
         retryable: true,
@@ -645,7 +996,7 @@ export function defaultToolRegistrations(): ToolRegistration[] {
       },
       validateKnowledgeRequest,
       validateKnowledgeResponse,
-      async (request) => searchKnowledge(request),
+      async (request) => searchKnowledge(request, chunks),
     ),
   ];
 }
@@ -663,8 +1014,12 @@ export class ToolRegistry {
 
   constructor(registrations: ToolRegistration[] = defaultToolRegistrations()) {
     const names = registrations.map((item) => item.spec.name);
-    if (names.length !== new Set(names).size) throw new Error('tool names must be unique');
-    this.registrations = registrations.map((item) => ({ ...item, spec: { ...item.spec, fields: { ...item.spec.fields } } }));
+    if (names.length !== new Set(names).size)
+      throw new Error('tool names must be unique');
+    this.registrations = registrations.map((item) => ({
+      ...item,
+      spec: { ...item.spec, fields: { ...item.spec.fields } },
+    }));
   }
 
   copy(): ToolRegistry {
@@ -696,19 +1051,32 @@ export class ToolRegistry {
     return { ...registration.spec.fields };
   }
 
-  validateCall(name: unknown, args: unknown): { registration: ToolRegistration; arguments: JsonObject } {
-    if (typeof name !== 'string' || !name.trim()) throw new ToolValidationError('tool name is required');
+  validateCall(
+    name: unknown,
+    args: unknown,
+  ): { registration: ToolRegistration; arguments: JsonObject } {
+    if (typeof name !== 'string' || !name.trim())
+      throw new ToolValidationError('tool name is required');
     const registration = this.get(name);
     if (!registration) throw new ToolValidationError('unknown tool');
     const object = finiteObject(args, `${name}.arguments`);
     try {
-      return { registration, arguments: registration.validateRequest(object) as JsonObject };
+      return {
+        registration,
+        arguments: registration.validateRequest(object) as JsonObject,
+      };
     } catch (error) {
-      throw new ToolValidationError(error instanceof Error ? error.message : 'invalid tool arguments');
+      throw new ToolValidationError(
+        error instanceof Error ? error.message : 'invalid tool arguments',
+      );
     }
   }
 
-  async execute(name: string, args: unknown, timeoutSeconds = 30): Promise<ToolInvocationResult> {
+  async execute(
+    name: string,
+    args: unknown,
+    timeoutSeconds = 30,
+  ): Promise<ToolInvocationResult> {
     let validated: { registration: ToolRegistration; arguments: JsonObject };
     try {
       validated = this.validateCall(name, args);
@@ -717,7 +1085,10 @@ export class ToolRegistry {
         toolName: name,
         status: 'failed',
         output: null,
-        errorCode: error instanceof ToolPolicyError ? error.code : 'TOOL_SELECTION_REJECTED',
+        errorCode:
+          error instanceof ToolPolicyError
+            ? error.code
+            : 'TOOL_SELECTION_REJECTED',
         errorMessage: null,
       };
     }
@@ -730,13 +1101,22 @@ export class ToolRegistry {
         errorMessage: null,
       };
     }
-    const timeout = Number.isFinite(timeoutSeconds) && timeoutSeconds > 0 ? timeoutSeconds : 30;
+    const timeout =
+      Number.isFinite(timeoutSeconds) && timeoutSeconds > 0
+        ? timeoutSeconds
+        : 30;
     let timerId: ReturnType<typeof setTimeout> | undefined;
     const timer = new Promise<never>((_, reject) => {
-      timerId = setTimeout(() => reject(new Error('tool timed out')), timeout * 1_000);
+      timerId = setTimeout(
+        () => reject(new Error('tool timed out')),
+        timeout * 1_000,
+      );
     });
     try {
-      const output = await Promise.race([validated.registration.execute(validated.arguments), timer]);
+      const output = await Promise.race([
+        validated.registration.execute(validated.arguments),
+        timer,
+      ]);
       const parsed = validated.registration.validateResponse(output);
       if (!isFiniteJson(parsed) || jsonBytes(parsed) > MAX_TOOL_RESULT_BYTES) {
         throw new Error('tool result exceeds compact evidence budget');
@@ -753,7 +1133,10 @@ export class ToolRegistry {
         toolName: name,
         status: 'failed',
         output: null,
-        errorCode: error instanceof Error && error.message === 'tool timed out' ? 'TOOL_TIMEOUT' : 'TOOL_EXECUTION_FAILED',
+        errorCode:
+          error instanceof Error && error.message === 'tool timed out'
+            ? 'TOOL_TIMEOUT'
+            : 'TOOL_EXECUTION_FAILED',
         errorMessage: null,
       };
     } finally {
@@ -767,7 +1150,9 @@ export class ToolRegistry {
     try {
       return registration.validateResponse(value);
     } catch (error) {
-      throw new ToolValidationError(error instanceof Error ? error.message : 'invalid tool result');
+      throw new ToolValidationError(
+        error instanceof Error ? error.message : 'invalid tool result',
+      );
     }
   }
 }
