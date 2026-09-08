@@ -731,6 +731,113 @@ export const TOOL_NAMES = [
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
+type ToolInputProperty = {
+  type: 'string';
+  description: string;
+  minLength: 1;
+  maxLength: number;
+  pattern: '\\S';
+};
+
+type ToolInputSchema = {
+  type: 'object';
+  description?: string;
+  properties: Record<string, ToolInputProperty>;
+  required: string[];
+  additionalProperties: false;
+  anyOf?: Array<{ required: string[] }>;
+};
+
+function inputString(
+  description: string,
+  maxLength: number,
+): ToolInputProperty {
+  return {
+    type: 'string',
+    description,
+    minLength: 1,
+    maxLength,
+    pattern: '\\S',
+  };
+}
+
+// Keep this contract beside the tool registration metadata. `fields` describes
+// response evidence; `input_schema` describes the arguments validateCall
+// accepts, including the strict unknown-key policy.
+const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
+  work_order_query: {
+    type: 'object',
+    properties: {
+      work_order_id: inputString('故障工单标识。', 256),
+    },
+    required: ['work_order_id'],
+    additionalProperties: false,
+  },
+  permission_query: {
+    type: 'object',
+    properties: {
+      user_id: inputString('待查询用户标识。', 256),
+      system_id: inputString('待查询系统标识。', 256),
+    },
+    required: ['user_id', 'system_id'],
+    additionalProperties: false,
+  },
+  incident_query: {
+    type: 'object',
+    description: '至少提供一个非空的系统、站点、站点标识或范围。',
+    properties: {
+      system_id: inputString('事件所属系统标识。', 256),
+      site: inputString('事件所属站点名称。', 256),
+      site_id: inputString('事件所属站点标识。', 256),
+      scope: inputString('要查询的事件影响范围。', 256),
+    },
+    required: [],
+    additionalProperties: false,
+    anyOf: [
+      { required: ['system_id'] },
+      { required: ['site'] },
+      { required: ['site_id'] },
+      { required: ['scope'] },
+    ],
+  },
+  knowledge_search: {
+    type: 'object',
+    description: '检索 SOP/FAQ、操作步骤和业务规则时使用。',
+    properties: {
+      query: inputString('要检索的自然语言问题或关键词。', 512),
+      system_id: inputString('可选的系统标识过滤条件。', 128),
+    },
+    required: ['query'],
+    additionalProperties: false,
+  },
+};
+
+function inputSchemaFor(name: string): ToolInputSchema | undefined {
+  return TOOL_INPUT_SCHEMAS[name as ToolName];
+}
+
+function cloneInputSchema(schema: ToolInputSchema): Record<string, unknown> {
+  return {
+    type: schema.type,
+    ...(schema.description ? { description: schema.description } : {}),
+    properties: Object.fromEntries(
+      Object.entries(schema.properties).map(([name, property]) => [
+        name,
+        { ...property },
+      ]),
+    ),
+    required: [...schema.required],
+    additionalProperties: schema.additionalProperties,
+    ...(schema.anyOf
+      ? {
+          anyOf: schema.anyOf.map((alternative) => ({
+            required: [...alternative.required],
+          })),
+        }
+      : {}),
+  };
+}
+
 function registration<Req extends JsonObject, Res extends ToolResponse>(
   spec: ToolSpec,
   validateRequest: (value: JsonObject) => Req,
@@ -974,7 +1081,7 @@ export function defaultToolRegistrations(
       {
         name: 'incident_query',
         description:
-          '只读查询合成系统、站点或范围的当前事件及返回影响说明；不扩大影响范围结论。',
+          '只读查询合成系统、站点或范围的当前事件及返回影响说明；至少提供一个非空查询范围字段，不扩大影响范围结论。SOP/FAQ、操作步骤和申请流程请使用 knowledge_search。',
         mode: 'READ_ONLY',
         timeoutSeconds: 30,
         retryable: true,
@@ -988,7 +1095,7 @@ export function defaultToolRegistrations(
       {
         name: 'knowledge_search',
         description:
-          '在版本化合成 SOP/FAQ 中进行只读词法检索，返回一个最佳来源片段及完整 provenance。',
+          '在版本化合成 SOP/FAQ 中进行只读词法检索，适用于操作步骤、业务规则和申请流程；当前事件状态或影响范围请使用 incident_query。返回一个最佳来源片段及完整 provenance。',
         mode: 'READ_ONLY',
         timeoutSeconds: 30,
         retryable: true,
@@ -1035,14 +1142,18 @@ export class ToolRegistry {
   }
 
   describe(): Array<Record<string, unknown>> {
-    return this.registrations.map((item) => ({
-      name: item.spec.name,
-      description: item.spec.description,
-      mode: item.spec.mode,
-      timeout_seconds: item.spec.timeoutSeconds,
-      retryable: item.spec.retryable,
-      fields: item.spec.fields,
-    }));
+    return this.registrations.map((item) => {
+      const inputSchema = inputSchemaFor(item.spec.name);
+      return {
+        name: item.spec.name,
+        description: item.spec.description,
+        mode: item.spec.mode,
+        timeout_seconds: item.spec.timeoutSeconds,
+        retryable: item.spec.retryable,
+        fields: item.spec.fields,
+        ...(inputSchema ? { input_schema: cloneInputSchema(inputSchema) } : {}),
+      };
+    });
   }
 
   responseFields(name: string): Record<string, ToolFieldPresentation> {

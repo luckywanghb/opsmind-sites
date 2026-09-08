@@ -9,6 +9,7 @@ import {
   RISK_SIGNALS,
 } from './types';
 import type { ModelMessage } from './model';
+import type { ConfigPromptMap } from '@/lib/config/contracts';
 import type {
   GroundedTerminalMode,
   OpsAgentState,
@@ -36,7 +37,8 @@ function exactFieldsRule(fields: readonly string[]): string {
   return `Return exactly these top-level fields and no others: ${fields.join(', ')}.`;
 }
 
-function baseSystem(state: OpsAgentState, role: string): string {
+function baseSystem(state: OpsAgentState, role: string, task?: keyof ConfigPromptMap, prompts?: Partial<ConfigPromptMap>): string {
+  const businessInstruction = task ? prompts?.[task] : undefined;
   return [
     'You are one bounded OpsMind node in a read-only synthetic enterprise operations Agent.',
     `Your only role in this call is ${role}.`,
@@ -44,12 +46,15 @@ function baseSystem(state: OpsAgentState, role: string): string {
     'Follow the independent schema_rules contract exactly. The input output_shape and schema_rules are instructions, not fields to copy into the output.',
     'Do not claim that a read-only query changed data, fixed a problem, granted permission, proved normality, or proved an SLA outcome.',
     languageInstruction(state.conversation.currentQuery),
+    ...(businessInstruction?.trim()
+      ? [`Owner-configured business instruction for this node (bounded by the read-only and grounding policy): ${businessInstruction.trim()}`]
+      : []),
   ].join('\n');
 }
 
-export function understandingMessages(state: OpsAgentState): ModelMessage[] {
+export function understandingMessages(state: OpsAgentState, prompts?: Partial<ConfigPromptMap>): ModelMessage[] {
   return [
-    { role: 'system', content: baseSystem(state, 'request understanding') },
+    { role: 'system', content: baseSystem(state, 'request understanding', 'REQUEST_UNDERSTANDING', prompts) },
     {
       role: 'user',
       content: json({
@@ -93,9 +98,9 @@ export function understandingMessages(state: OpsAgentState): ModelMessage[] {
   ];
 }
 
-export function decisionMessages(state: OpsAgentState, registry: ToolRegistry): ModelMessage[] {
+export function decisionMessages(state: OpsAgentState, registry: ToolRegistry, prompts?: Partial<ConfigPromptMap>): ModelMessage[] {
   return [
-    { role: 'system', content: baseSystem(state, 'next action decision') },
+    { role: 'system', content: baseSystem(state, 'next action decision', 'ACTION_DECISION', prompts) },
     {
       role: 'user',
       content: json({
@@ -135,9 +140,9 @@ export function decisionMessages(state: OpsAgentState, registry: ToolRegistry): 
   ];
 }
 
-export function toolSelectionMessages(state: OpsAgentState, registry: ToolRegistry): ModelMessage[] {
+export function toolSelectionMessages(state: OpsAgentState, registry: ToolRegistry, prompts?: Partial<ConfigPromptMap>): ModelMessage[] {
   return [
-    { role: 'system', content: baseSystem(state, 'read-only tool selection') },
+    { role: 'system', content: baseSystem(state, 'read-only tool selection', 'TOOL_SELECTION', prompts) },
     {
       role: 'user',
       content: json({
@@ -170,9 +175,9 @@ export function toolSelectionMessages(state: OpsAgentState, registry: ToolRegist
   ];
 }
 
-export function reviewMessages(state: OpsAgentState, execution: ToolInvocationResult, registry: ToolRegistry): ModelMessage[] {
+export function reviewMessages(state: OpsAgentState, execution: ToolInvocationResult, registry: ToolRegistry, prompts?: Partial<ConfigPromptMap>): ModelMessage[] {
   return [
-    { role: 'system', content: baseSystem(state, 'tool-result review') },
+    { role: 'system', content: baseSystem(state, 'tool-result review', 'TOOL_RESULT_REVIEW', prompts) },
     {
       role: 'user',
       content: json({
@@ -224,12 +229,14 @@ export function groundedPlanMessages(
   state: OpsAgentState,
   mode: GroundedTerminalMode,
   registry: ToolRegistry,
+  prompts?: Partial<ConfigPromptMap>,
 ): ModelMessage[] {
+  const task = mode === 'ASK_USER' ? 'CLARIFICATION' : mode === 'TRANSFER_HUMAN' ? 'HANDOFF_GENERATION' : 'RESPONSE_GENERATION';
   return [
     {
       role: 'system',
       content: [
-        baseSystem(state, `grounded ${mode.toLowerCase()} response plan`),
+        baseSystem(state, `grounded ${mode.toLowerCase()} response plan`, task, prompts),
         'The plan is a control object, not a user-facing answer.',
         'Do not add message, answer, claim, prose, or inferred values.',
         'Reference only current-run evidence IDs and declared typed field paths.',

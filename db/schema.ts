@@ -203,6 +203,109 @@ export const conversationCheckpoints = sqliteTable(
   ],
 );
 
+/** Owner scoped, mutable draft configuration. Published snapshots never use this row. */
+export const configDrafts = sqliteTable(
+  'config_drafts',
+  {
+    ownerUserId: text('owner_user_id').primaryKey().notNull(),
+    revision: integer('revision').notNull(),
+    draftJson: text('draft_json').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    check('config_drafts_revision_check', sql`${table.revision} >= 0`),
+  ],
+);
+
+/** Immutable owner scoped configuration snapshots. A row is inserted for every publish/restore. */
+export const configVersions = sqliteTable(
+  'config_versions',
+  {
+    versionId: text('version_id').primaryKey().notNull(),
+    ownerUserId: text('owner_user_id').notNull(),
+    snapshotId: text('snapshot_id').notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    snapshotJson: text('snapshot_json').notNull(),
+    createdAt: text('created_at').notNull(),
+    publishedAt: text('published_at').notNull(),
+    restoredFromVersionId: text('restored_from_version_id'),
+  },
+  (table) => [
+    unique('config_versions_owner_snapshot_unique').on(
+      table.ownerUserId,
+      table.snapshotId,
+    ),
+    index('config_versions_owner_published_idx').on(
+      table.ownerUserId,
+      table.publishedAt,
+    ),
+    check('config_versions_schema_version_check', sql`${table.schemaVersion} = 1`),
+  ],
+);
+
+/** Immutable owner scoped snapshots created by a draft preview. */
+export const configPreviewSnapshots = sqliteTable(
+  'config_preview_snapshots',
+  {
+    previewId: text('preview_id').primaryKey().notNull(),
+    ownerUserId: text('owner_user_id').notNull(),
+    snapshotId: text('snapshot_id').notNull(),
+    snapshotJson: text('snapshot_json').notNull(),
+    draftRevision: integer('draft_revision').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    unique('config_preview_snapshots_owner_snapshot_unique').on(
+      table.ownerUserId,
+      table.snapshotId,
+    ),
+    index('config_preview_snapshots_owner_created_idx').on(
+      table.ownerUserId,
+      table.createdAt,
+    ),
+    check(
+      'config_preview_snapshots_revision_check',
+      sql`${table.draftRevision} >= 0`,
+    ),
+  ],
+);
+
+/** One owner scoped pointer to the active immutable version. */
+export const configActive = sqliteTable(
+  'config_active',
+  {
+    ownerUserId: text('owner_user_id').primaryKey().notNull(),
+    versionId: text('version_id').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('config_active_version_idx').on(table.versionId),
+  ],
+);
+
+/** Human feedback attached to an owner-owned run, suitable for regression samples. */
+export const runFeedback = sqliteTable(
+  'run_feedback',
+  {
+    feedbackId: text('feedback_id').primaryKey().notNull(),
+    runId: text('run_id').notNull(),
+    ownerUserId: text('owner_user_id').notNull(),
+    classification: text('classification').notNull(),
+    expectedResult: text('expected_result').notNull(),
+    note: text('note'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    unique('run_feedback_owner_run_unique').on(table.ownerUserId, table.runId),
+    index('run_feedback_owner_created_idx').on(table.ownerUserId, table.createdAt),
+    check(
+      'run_feedback_classification_check',
+      sql`${table.classification} in ('INCORRECT', 'INCOMPLETE', 'UNSUPPORTED', 'WRONG_TOOL', 'WRONG_ROUTING', 'OTHER')`,
+    ),
+  ],
+);
+
 export const schema = {
   schemaMetadata,
   agentRuns,
@@ -212,4 +315,9 @@ export const schema = {
   conversationThreads,
   conversationTurns,
   conversationCheckpoints,
+  configDrafts,
+  configVersions,
+  configPreviewSnapshots,
+  configActive,
+  runFeedback,
 };

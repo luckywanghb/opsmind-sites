@@ -20,8 +20,12 @@ export async function POST(request: Request): Promise<Response> {
     const input = await parseChatInput(request);
     const threadId = input.threadId ?? newThreadId();
     const environment = siteEnvironment();
+    const repositories = siteRepositories();
+    const configuration = repositories.config
+      ? await repositories.config.getActiveSnapshot(owner.userId)
+      : undefined;
     const result = await executeChat(
-      buildSiteRuntime(environment, siteRepositories()),
+      buildSiteRuntime(environment, repositories, configuration),
       owner,
       input,
       requestId,

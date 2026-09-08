@@ -45,6 +45,7 @@ import {
   type ToolInvocationResult,
   type TraceStep,
 } from './types';
+import type { ConfigPromptMap } from '@/lib/config/contracts';
 
 const AgentGraphState = new StateSchema({
   agent: z.custom<OpsAgentState>(() => true),
@@ -108,12 +109,18 @@ function appendTrace(trace: TraceStep[], entry: Omit<TraceStep, 'sequence'>): Tr
   return [...trace, { ...entry, sequence: trace.length + 1, summary: safeTraceSummary(entry.summary) }];
 }
 
-function traceModel(trace: TraceStep[], node: string, task: ModelTask, summary: string): TraceStep[] {
-  return appendTrace(trace, { node, task, profile: 'CHEAP', status: 'completed', summary });
+function profileForTask(task: ModelTask, configured = false): 'CHEAP' | 'STRONG' {
+  return configured && (task === 'CLARIFICATION' || task === 'RESPONSE_GENERATION' || task === 'HANDOFF_GENERATION')
+    ? 'STRONG'
+    : 'CHEAP';
 }
 
-function traceFailure(trace: TraceStep[], node: string, task: ModelTask, summary: string): TraceStep[] {
-  return appendTrace(trace, { node, task, profile: 'CHEAP', status: 'failed', summary });
+function traceModel(trace: TraceStep[], node: string, task: ModelTask, summary: string, configured = false): TraceStep[] {
+  return appendTrace(trace, { node, task, profile: profileForTask(task, configured), status: 'completed', summary });
+}
+
+function traceFailure(trace: TraceStep[], node: string, task: ModelTask, summary: string, configured = false): TraceStep[] {
+  return appendTrace(trace, { node, task, profile: profileForTask(task, configured), status: 'failed', summary });
 }
 
 function traceHarness(trace: TraceStep[], node: string, task: ModelTask, status: TraceStep['status'], summary: string): TraceStep[] {
@@ -134,14 +141,15 @@ function annotateNodeFailure(
   trace: TraceStep[],
   node: string,
   task: ModelTask,
+  configured = false,
 ): void {
   if (!modelFailure(error)) {
     attachSafeTraceEvents(error, trace);
     return;
   }
-  const failedTrace = traceFailure(trace, node, task, error.code);
+  const failedTrace = traceFailure(trace, node, task, error.code, configured);
   attachSafeTraceEvents(error, failedTrace);
-  attachStructuredNodeDiagnostic(error, { node, task, logicalProfile: 'CHEAP' });
+  attachStructuredNodeDiagnostic(error, { node, task, logicalProfile: profileForTask(task, configured) });
 }
 
 function taskForAction(action: AgentAction): TaskStatus {
@@ -209,10 +217,11 @@ function setBlocked(state: OpsAgentState, reason: string): OpsAgentState {
 async function invoke<T>(
   gateway: ModelGateway,
   task: ModelTask,
+  profile: 'CHEAP' | 'STRONG',
   messages: Parameters<ModelGateway['invokeStructured']>[0]['messages'],
   parser: (value: unknown) => T,
 ): Promise<T> {
-  const result = await gateway.invokeStructured<T>({ task, profile: 'CHEAP', messages }, parser);
+  const result = await gateway.invokeStructured<T>({ task, profile, messages }, parser);
   return result.value;
 }
 
@@ -241,35 +250,41 @@ function reviewRoute(state: GraphState): string {
   return 'decide_action';
 }
 
-export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRegistry) {
+export interface AgentGraphOptions {
+  prompts?: Partial<ConfigPromptMap>;
+  /** Keep the legacy CHEAP trace/profile behavior for unconfigured test runtimes. */
+  useConfiguredProfiles?: boolean;
+}
+
+export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRegistry, options: AgentGraphOptions = {}) {
   const registry = (suppliedRegistry ?? new ToolRegistry()).copy();
 
   const graph = new StateGraph(AgentGraphState)
     .addNode('understand_request', async (state: GraphState): Promise<GraphUpdate> => {
       try {
-        const output = await invoke(gateway, 'REQUEST_UNDERSTANDING', understandingMessages(state.agent), parseUnderstanding);
-        return { agent: withUnderstanding(state.agent, output), trace: traceModel(state.trace, 'understand_request', 'REQUEST_UNDERSTANDING', `${output.primaryIntent} / ${output.requestType}`) };
+        const output = await invoke(gateway, 'REQUEST_UNDERSTANDING', profileForTask('REQUEST_UNDERSTANDING', options.useConfiguredProfiles), understandingMessages(state.agent, options.prompts), parseUnderstanding);
+        return { agent: withUnderstanding(state.agent, output), trace: traceModel(state.trace, 'understand_request', 'REQUEST_UNDERSTANDING', `${output.primaryIntent} / ${output.requestType}`, options.useConfiguredProfiles) };
       } catch (error) {
-        annotateNodeFailure(error, state.trace, 'understand_request', 'REQUEST_UNDERSTANDING');
+        annotateNodeFailure(error, state.trace, 'understand_request', 'REQUEST_UNDERSTANDING', options.useConfiguredProfiles);
         throw error;
       }
     })
     .addNode('decide_action', async (state: GraphState): Promise<GraphUpdate> => {
       try {
-        const output = await invoke(gateway, 'ACTION_DECISION', decisionMessages(state.agent, registry), parseActionDecision);
+        const output = await invoke(gateway, 'ACTION_DECISION', profileForTask('ACTION_DECISION', options.useConfiguredProfiles), decisionMessages(state.agent, registry, options.prompts), parseActionDecision);
         const agent = withDecision(state.agent, output);
         return {
           agent: { ...withTask(agent, taskForAction(output.action)), loop: { ...agent.loop, roundCount: agent.loop.roundCount + 1 } },
-          trace: traceModel(state.trace, 'decide_action', 'ACTION_DECISION', output.action),
+          trace: traceModel(state.trace, 'decide_action', 'ACTION_DECISION', output.action, options.useConfiguredProfiles),
         };
       } catch (error) {
-        annotateNodeFailure(error, state.trace, 'decide_action', 'ACTION_DECISION');
+        annotateNodeFailure(error, state.trace, 'decide_action', 'ACTION_DECISION', options.useConfiguredProfiles);
         throw error;
       }
     })
     .addNode('select_tool', async (state: GraphState): Promise<GraphUpdate> => {
       try {
-        const output = await invoke(gateway, 'TOOL_SELECTION', toolSelectionMessages(state.agent, registry), parseToolSelection);
+        const output = await invoke(gateway, 'TOOL_SELECTION', profileForTask('TOOL_SELECTION', options.useConfiguredProfiles), toolSelectionMessages(state.agent, registry, options.prompts), parseToolSelection);
         const call = registry.validateCall(output.selectedTool, output.arguments);
         const agent: OpsAgentState = {
           ...state.agent,
@@ -281,12 +296,12 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
             lastErrorCode: null,
           },
         };
-        return { agent, trace: traceModel(state.trace, 'select_tool', 'TOOL_SELECTION', call.registration.spec.name) };
+        return { agent, trace: traceModel(state.trace, 'select_tool', 'TOOL_SELECTION', call.registration.spec.name, options.useConfiguredProfiles) };
       } catch (error) {
         // Provider and structured-output failures remain failures.  A typed
         // tool-selection/policy rejection is the safe handoff path.
         if (modelFailure(error)) {
-          annotateNodeFailure(error, state.trace, 'select_tool', 'TOOL_SELECTION');
+          annotateNodeFailure(error, state.trace, 'select_tool', 'TOOL_SELECTION', options.useConfiguredProfiles);
           throw error;
         }
         const agent = setBlocked(state.agent, 'TOOL_SELECTION_REJECTED');
@@ -327,7 +342,7 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
       const transient = state.transientResult;
       if (!transient) throw new Error('missing transient tool result');
       try {
-        const output = await invoke(gateway, 'TOOL_RESULT_REVIEW', reviewMessages(state.agent, transient, registry), parseToolReview);
+        const output = await invoke(gateway, 'TOOL_RESULT_REVIEW', profileForTask('TOOL_RESULT_REVIEW', options.useConfiguredProfiles), reviewMessages(state.agent, transient, registry, options.prompts), parseToolReview);
         const withEvidence = addEvidence(state.agent, transient);
         const agent: OpsAgentState = {
           ...withEvidence,
@@ -337,19 +352,19 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
           },
           tool: { ...withEvidence.tool, reviewSummary: output.summary, evidenceSufficient: output.evidenceSufficient, recommendedAction: output.recommendedAction },
         };
-        return { agent, transientResult: null, trace: traceModel(state.trace, 'review_tool_result', 'TOOL_RESULT_REVIEW', 'TOOL_RESULT_REVIEW_COMPLETED') };
+        return { agent, transientResult: null, trace: traceModel(state.trace, 'review_tool_result', 'TOOL_RESULT_REVIEW', 'TOOL_RESULT_REVIEW_COMPLETED', options.useConfiguredProfiles) };
       } catch (error) {
-        annotateNodeFailure(error, state.trace, 'review_tool_result', 'TOOL_RESULT_REVIEW');
+        annotateNodeFailure(error, state.trace, 'review_tool_result', 'TOOL_RESULT_REVIEW', options.useConfiguredProfiles);
         throw error;
       }
     })
     .addNode('generate_clarification', async (state: GraphState): Promise<GraphUpdate> => {
       try {
-        const raw = await invoke(gateway, 'CLARIFICATION', groundedPlanMessages(state.agent, 'ASK_USER', registry), (value) => parseGroundedPlan(value, 'ASK_USER'));
+        const raw = await invoke(gateway, 'CLARIFICATION', profileForTask('CLARIFICATION', options.useConfiguredProfiles), groundedPlanMessages(state.agent, 'ASK_USER', registry, options.prompts), (value) => parseGroundedPlan(value, 'ASK_USER'));
         const plan = raw as GroundedResponsePlanOutput;
         validateEvidenceReferences(plan, state.agent.evidence.items, registry, 'ASK_USER');
         const message = renderGroundedResponse(plan, state.agent.evidence.items, registry, 'ASK_USER');
-        return { agent: { ...withTask(state.agent, 'WAITING_USER'), response: { message, isFinal: false }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_clarification', 'CLARIFICATION', 'clarification generated') };
+        return { agent: { ...withTask(state.agent, 'WAITING_USER'), response: { message, isFinal: false }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_clarification', 'CLARIFICATION', 'clarification generated', options.useConfiguredProfiles) };
       } catch (error) {
         const failure = modelFailure(error)
           ? error
@@ -358,17 +373,17 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
                 ? 'grounded clarification plan failed evidence validation'
                 : 'grounded clarification plan failed',
             );
-        annotateNodeFailure(failure, state.trace, 'generate_clarification', 'CLARIFICATION');
+        annotateNodeFailure(failure, state.trace, 'generate_clarification', 'CLARIFICATION', options.useConfiguredProfiles);
         throw failure;
       }
     })
     .addNode('generate_response', async (state: GraphState): Promise<GraphUpdate> => {
       try {
-        const raw = await invoke(gateway, 'RESPONSE_GENERATION', groundedPlanMessages(state.agent, 'REPLY', registry), (value) => parseGroundedPlan(value, 'REPLY'));
+        const raw = await invoke(gateway, 'RESPONSE_GENERATION', profileForTask('RESPONSE_GENERATION', options.useConfiguredProfiles), groundedPlanMessages(state.agent, 'REPLY', registry, options.prompts), (value) => parseGroundedPlan(value, 'REPLY'));
         const plan = raw as GroundedResponsePlanOutput;
         validateEvidenceReferences(plan, state.agent.evidence.items, registry, 'REPLY');
         const message = renderGroundedResponse(plan, state.agent.evidence.items, registry, 'REPLY');
-        return { agent: { ...withTask(state.agent, 'RESOLVED'), response: { message, isFinal: true }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_response', 'RESPONSE_GENERATION', 'final response generated') };
+        return { agent: { ...withTask(state.agent, 'RESOLVED'), response: { message, isFinal: true }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_response', 'RESPONSE_GENERATION', 'final response generated', options.useConfiguredProfiles) };
       } catch (error) {
         const failure = modelFailure(error)
           ? error
@@ -377,17 +392,17 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
                 ? 'grounded response plan failed evidence validation'
                 : 'grounded response plan failed',
             );
-        annotateNodeFailure(failure, state.trace, 'generate_response', 'RESPONSE_GENERATION');
+        annotateNodeFailure(failure, state.trace, 'generate_response', 'RESPONSE_GENERATION', options.useConfiguredProfiles);
         throw failure;
       }
     })
     .addNode('generate_handoff', async (state: GraphState): Promise<GraphUpdate> => {
       try {
-        const raw = await invoke(gateway, 'HANDOFF_GENERATION', groundedPlanMessages(state.agent, 'TRANSFER_HUMAN', registry), (value) => parseGroundedPlan(value, 'TRANSFER_HUMAN'));
+        const raw = await invoke(gateway, 'HANDOFF_GENERATION', profileForTask('HANDOFF_GENERATION', options.useConfiguredProfiles), groundedPlanMessages(state.agent, 'TRANSFER_HUMAN', registry, options.prompts), (value) => parseGroundedPlan(value, 'TRANSFER_HUMAN'));
         const plan = raw as GroundedResponsePlanOutput;
         validateEvidenceReferences(plan, state.agent.evidence.items, registry, 'TRANSFER_HUMAN');
         const message = renderGroundedResponse(plan, state.agent.evidence.items, registry, 'TRANSFER_HUMAN');
-        return { agent: { ...withTask(state.agent, 'TRANSFERRED'), response: { message, isFinal: true }, handoff: { required: true, summary: message }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_handoff', 'HANDOFF_GENERATION', 'human handoff generated') };
+        return { agent: { ...withTask(state.agent, 'TRANSFERRED'), response: { message, isFinal: true }, handoff: { required: true, summary: message }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_handoff', 'HANDOFF_GENERATION', 'human handoff generated', options.useConfiguredProfiles) };
       } catch (error) {
         const failure = modelFailure(error)
           ? error
@@ -396,7 +411,7 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
                 ? 'grounded handoff plan failed evidence validation'
                 : 'grounded handoff plan failed',
             );
-        annotateNodeFailure(failure, state.trace, 'generate_handoff', 'HANDOFF_GENERATION');
+        annotateNodeFailure(failure, state.trace, 'generate_handoff', 'HANDOFF_GENERATION', options.useConfiguredProfiles);
         throw failure;
       }
     })
@@ -430,10 +445,10 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
   return graph;
 }
 
-export async function runAgentWithTrace(state: OpsAgentState, gateway: ModelGateway, suppliedRegistry?: ToolRegistry): Promise<AgentResult> {
+export async function runAgentWithTrace(state: OpsAgentState, gateway: ModelGateway, suppliedRegistry?: ToolRegistry, options: AgentGraphOptions = {}): Promise<AgentResult> {
   const canonicalState = canonical(state);
   if (!canonicalState.conversation.currentQuery.trim()) throw new Error('current query must not be blank');
-  const graph = buildAgentGraph(gateway, suppliedRegistry);
+  const graph = buildAgentGraph(gateway, suppliedRegistry, options);
   const result = await graph.invoke(
     { agent: canonicalState, trace: [], transientResult: null, executedSignatures: [] },
     { recursionLimit: GRAPH_RECURSION_LIMIT },

@@ -1,15 +1,19 @@
 'use client';
 
+import Link from 'next/link';
+
 import {
   AlertCircle,
   ArrowUp,
   Check,
   ChevronRight,
+  FlaskConical,
   FileText,
   LoaderCircle,
   PanelRight,
   PanelRightClose,
   RefreshCw,
+  Settings2,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -51,6 +55,12 @@ import {
   type UiTurn,
 } from '@/lib/ui-api';
 import { cn } from '@/lib/utils';
+import {
+  SCENARIO_CATALOG,
+  SCENARIO_CATEGORY_LABELS,
+  SCENARIO_OUTCOME_LABELS,
+  type ScenarioCategory,
+} from '@/lib/scenarios';
 import {
   shouldRenderInspectorSheet,
   useIsDesktopInspectorViewport,
@@ -112,12 +122,14 @@ function runProjection(response: UiChatResponse): UiRunDetail {
     agentTerminalStatus: response.status,
     durationMs: null,
     inputMessage: null,
+    sourceContext: {},
     finalReply: response.finalReply,
     understanding: response.understanding,
     decision: response.decision,
     trace: response.trace,
     evidence: response.evidence,
     handoff: response.handoff,
+    configuration: null,
     errorCode: null,
     rawKeys: ['chat response'],
     recognized: true,
@@ -185,6 +197,13 @@ function EmptyConversation({
 }: {
   onPrompt: (prompt: string) => void;
 }) {
+  const [scenarioCategory, setScenarioCategory] = useState<ScenarioCategory>(
+    SCENARIO_CATALOG.categories[0],
+  );
+  const scenarioCases = SCENARIO_CATALOG.cases.filter(
+    (scenario) => scenario.category === scenarioCategory,
+  );
+
   return (
     <div className="opsmind-empty-conversation">
       <div className="opsmind-empty-conversation__mark" aria-hidden="true">
@@ -203,6 +222,64 @@ function EmptyConversation({
           </button>
         ))}
       </div>
+      <section
+        className="opsmind-scenario-picker"
+        aria-label="MVP1.0.2 场景入口"
+      >
+        <div className="opsmind-scenario-picker__header">
+          <div>
+            <p className="opsmind-kicker">MVP1.0.2 SCENARIOS</p>
+            <h3>从验收场景开始</h3>
+            <p>示例只会填入输入框，不会自动发送，也不包含预写答案。</p>
+          </div>
+          <FlaskConical className="size-4" aria-hidden="true" />
+        </div>
+        <label className="opsmind-scenario-picker__select">
+          <span>场景类别</span>
+          <select
+            value={scenarioCategory}
+            onChange={(event) =>
+              setScenarioCategory(event.target.value as ScenarioCategory)
+            }
+          >
+            {SCENARIO_CATALOG.categories.map((category) => (
+              <option value={category} key={category}>
+                {SCENARIO_CATEGORY_LABELS[category]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="opsmind-scenario-list">
+          {scenarioCases.map((scenario) => (
+            <article className="opsmind-scenario-item" key={scenario.id}>
+              <div className="opsmind-scenario-item__title">
+                <div>
+                  <span>{scenario.id}</span>
+                  <strong>{scenario.title}</strong>
+                </div>
+                <span className="opsmind-scenario-outcome">
+                  {SCENARIO_OUTCOME_LABELS[scenario.acceptance.outcome]}
+                </span>
+              </div>
+              <p>{scenario.description}</p>
+              <div className="opsmind-scenario-item__queries">
+                {scenario.examples.map((example, index) => (
+                  <button
+                    type="button"
+                    key={`${scenario.id}-${index}`}
+                    onClick={() => onPrompt(example.query)}
+                  >
+                    <span>
+                      {index + 1}. {example.query}
+                    </span>
+                    <ChevronRight className="size-3.5" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
@@ -766,6 +843,10 @@ export function ChatWorkspace() {
                 <span aria-hidden="true" />
                 只读模式
               </span>
+              <Link href="/settings" className="opsmind-settings-link">
+                <Settings2 aria-hidden="true" />
+                <span>设置</span>
+              </Link>
               <Button
                 type="button"
                 variant={inspectorOpen ? 'secondary' : 'outline'}

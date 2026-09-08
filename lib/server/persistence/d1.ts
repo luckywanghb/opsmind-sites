@@ -166,7 +166,8 @@ export function assertChangesSql(
     | 'run_steps'
     | 'evidence_records'
     | 'conversation_turns'
-    | 'conversation_checkpoints',
+    | 'conversation_checkpoints'
+    | 'config_drafts',
   columns: string[],
 ): string {
   // Use a named CHECK violation as the assertion marker.  This lets callers
@@ -201,6 +202,12 @@ export function assertChangesSql(
     conversation_checkpoints: [
       "'__opsmind_cas_assertion__'",
       '0',
+      "'{}'",
+      "'__opsmind_cas_assertion__'",
+    ],
+    config_drafts: [
+      "'__opsmind_cas_assertion__'",
+      '-1',
       "'{}'",
       "'__opsmind_cas_assertion__'",
     ],
@@ -252,6 +259,7 @@ export function isCasAssertionFailure(error: unknown): boolean {
     message.includes('run_steps_status_check') ||
     message.includes('evidence_records_sequence_check') ||
     message.includes('conversation_turns_role_check') ||
-    message.includes('conversation_checkpoints_revision_check')
+    message.includes('conversation_checkpoints_revision_check') ||
+    message.includes('config_drafts_revision_check')
   );
 }

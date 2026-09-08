@@ -74,6 +74,14 @@ export interface UiHandoff {
   summary: string | null;
 }
 
+/** Configuration identity recorded on a run by the server runtime. */
+export interface UiRunConfiguration {
+  snapshotId: string | null;
+  versionId: string | null;
+  draftRevision: number | null;
+  preview: boolean;
+}
+
 export interface UiChatResponse {
   requestId: string;
   runId: string;
@@ -157,12 +165,14 @@ export interface UiRunDetail {
   agentTerminalStatus: string | null;
   durationMs: number | null;
   inputMessage: string | null;
+  sourceContext: Record<string, unknown>;
   finalReply: string | null;
   understanding: UiUnderstanding | null;
   decision: UiDecision | null;
   trace: UiTraceEntry[];
   evidence: UiEvidence[];
   handoff: UiHandoff | null;
+  configuration: UiRunConfiguration | null;
   errorCode: string | null;
   rawKeys: string[];
   recognized: boolean;
@@ -291,6 +301,49 @@ function normalizeHandoff(value: unknown): UiHandoff | null {
   return {
     required: value.required === true,
     summary: nullableString(value.summary),
+  };
+}
+
+function normalizeRunConfiguration(value: unknown): UiRunConfiguration | null {
+  if (!isObject(value)) return null;
+  const snapshotId = stringValue(
+    readSnakeOrCamel(
+      value,
+      'configuration_snapshot_id',
+      'configurationSnapshotId',
+    ),
+  );
+  const versionId = stringValue(
+    readSnakeOrCamel(
+      value,
+      'configuration_version_id',
+      'configurationVersionId',
+    ),
+  );
+  const draftValue = readSnakeOrCamel(
+    value,
+    'configuration_draft_revision',
+    'configurationDraftRevision',
+  );
+  const draftRevision =
+    numberValue(draftValue) ??
+    (typeof draftValue === 'string' && /^\d+$/u.test(draftValue)
+      ? Number(draftValue)
+      : null);
+  if (
+    snapshotId === null &&
+    versionId === null &&
+    draftRevision === null &&
+    value.preview !== true &&
+    value.preview !== 'true'
+  ) {
+    return null;
+  }
+  return {
+    snapshotId,
+    versionId,
+    draftRevision,
+    preview: value.preview === true || value.preview === 'true',
   };
 }
 
@@ -556,7 +609,14 @@ export function normalizeRunDetail(
     'sourceContext',
     'runtime_metadata',
     'runtimeMetadata',
+    'preview',
   ]);
+
+  const runtimeMetadata = readSnakeOrCamel(
+    value,
+    'runtime_metadata',
+    'runtimeMetadata',
+  );
 
   return {
     runId: payloadRunId,
@@ -576,6 +636,9 @@ export function normalizeRunDetail(
     inputMessage: nullableString(
       readSnakeOrCamel(value, 'input_message', 'inputMessage'),
     ),
+    sourceContext: recordValue(
+      readSnakeOrCamel(value, 'source_context', 'sourceContext'),
+    ),
     finalReply: nullableString(
       readSnakeOrCamel(value, 'final_reply', 'finalReply'),
     ),
@@ -594,6 +657,14 @@ export function normalizeRunDetail(
       }
     }),
     handoff: normalizeHandoff(value.handoff),
+    configuration: normalizeRunConfiguration(
+      isObject(runtimeMetadata)
+        ? {
+            ...runtimeMetadata,
+            ...(value.preview === undefined ? {} : { preview: value.preview }),
+          }
+        : value,
+    ),
     errorCode: nullableString(
       readSnakeOrCamel(value, 'error_code', 'errorCode'),
     ),

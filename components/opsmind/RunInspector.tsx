@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import {
   Activity,
   AlertCircle,
@@ -7,6 +8,7 @@ import {
   ChevronDown,
   Clock3,
   FileText,
+  Flag,
   GitBranch,
   LoaderCircle,
   RotateCcw,
@@ -19,6 +21,7 @@ import type {
   UiApiError,
   UiDecision,
   UiEvidence,
+  UiRunConfiguration,
   UiRunDetail,
   UiTraceEntry,
   UiUnderstanding,
@@ -312,6 +315,56 @@ function DecisionSection({ decision }: { decision: UiDecision | null }) {
   );
 }
 
+function ConfigurationSection({
+  configuration,
+}: {
+  configuration: UiRunConfiguration | null;
+}) {
+  if (!configuration) return null;
+  return (
+    <section
+      className="opsmind-inspector__section"
+      aria-labelledby="configuration-title"
+    >
+      <div className="opsmind-inspector__section-heading">
+        <div>
+          <p className="opsmind-inspector__kicker">CONFIGURATION</p>
+          <h3 id="configuration-title">运行配置身份</h3>
+        </div>
+        <ShieldCheck className="size-4 text-blue-600" aria-hidden="true" />
+      </div>
+      <dl className="opsmind-detail-list">
+        <div>
+          <dt>运行类型</dt>
+          <dd>{configuration.preview ? 'preview 试验' : '正常对话'}</dd>
+        </div>
+        {configuration.versionId && (
+          <div>
+            <dt>版本</dt>
+            <dd>
+              <code>{configuration.versionId}</code>
+            </dd>
+          </div>
+        )}
+        {configuration.snapshotId && (
+          <div>
+            <dt>Snapshot</dt>
+            <dd>
+              <code>{configuration.snapshotId}</code>
+            </dd>
+          </div>
+        )}
+        {configuration.draftRevision !== null && (
+          <div>
+            <dt>草稿</dt>
+            <dd>revision {configuration.draftRevision}</dd>
+          </div>
+        )}
+      </dl>
+    </section>
+  );
+}
+
 function EvidenceSection({ evidence }: { evidence: UiEvidence[] }) {
   return (
     <section
@@ -426,6 +479,13 @@ function InspectorBody({
             </div>
             <code>{run.runId}</code>
             {run.requestId && <span>Request ID · {run.requestId}</span>}
+            <Link
+              href={`/settings?tab=feedback&run_id=${encodeURIComponent(run.runId)}`}
+              className="opsmind-feedback-link"
+            >
+              <Flag className="size-3.5" aria-hidden="true" />
+              标记为改进样本
+            </Link>
           </div>
           {!run.recognized && (
             <p className="opsmind-inspector__contract-note">
@@ -435,6 +495,7 @@ function InspectorBody({
           <TraceSection trace={run.trace} />
           <UnderstandingSection understanding={run.understanding} />
           <DecisionSection decision={run.decision} />
+          <ConfigurationSection configuration={run.configuration} />
           <EvidenceSection evidence={run.evidence} />
           {run.handoff?.required && (
             <section className="opsmind-handoff" aria-label="转人工说明">

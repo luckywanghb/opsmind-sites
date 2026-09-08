@@ -7,6 +7,13 @@ import {
 import { runAgentWithTrace } from '@/lib/agent/graph';
 import { safeFailureSteps as projectSafeFailureSteps } from '@/lib/agent/errors';
 import { ToolRegistry } from '@/lib/agent/tools';
+import { defaultToolRegistrations } from '@/lib/agent/tools';
+import {
+  DEEPSEEK_MODEL_IDS,
+  type ConfigModelRoutes,
+  type ConfigSnapshot,
+  type DeepSeekModelId,
+} from '@/lib/config/contracts';
 import {
   createInitialState,
   type ActionDecisionOutput,
@@ -28,6 +35,8 @@ import {
   type ConversationRepository,
   type RunRepository,
 } from '@/lib/server/persistence/contracts';
+import type { ConfigRepository, FeedbackRepository } from './config';
+import { BUILTIN_CONFIG_VERSION_ID } from './config/defaults';
 import type { ChatInput } from './api';
 
 export interface SiteEnvironment {
@@ -45,6 +54,13 @@ export interface SiteEnvironment {
 export interface SiteRepositories {
   conversations: ConversationRepository;
   runs: RunRepository;
+  config?: ConfigRepository;
+  feedback?: FeedbackRepository;
+}
+
+export interface RuntimeBuildOptions {
+  preview?: boolean;
+  draftRevision?: number | null;
 }
 
 export interface SiteRuntime {
@@ -52,9 +68,16 @@ export interface SiteRuntime {
   toolRegistry: ToolRegistry;
   repositories: SiteRepositories;
   environment: SiteEnvironment;
+  configuration?: ConfigSnapshot;
+  preview?: boolean;
+  draftRevision?: number | null;
 }
 
-export function buildProductionGateway(environment: SiteEnvironment): ModelGateway {
+function allowlistedModel(value: unknown): value is DeepSeekModelId {
+  return typeof value === 'string' && DEEPSEEK_MODEL_IDS.includes(value as DeepSeekModelId);
+}
+
+export function buildProductionGateway(environment: SiteEnvironment, configuredRoutes?: ConfigModelRoutes): ModelGateway {
   if (typeof environment.DEEPSEEK_API_KEY !== 'string' || !environment.DEEPSEEK_API_KEY.trim()) {
     throw new ModelInvocationError('DeepSeek model provider is not configured');
   }
@@ -67,18 +90,37 @@ export function buildProductionGateway(environment: SiteEnvironment): ModelGatew
     timeoutSeconds: typeof environment.DEEPSEEK_TIMEOUT_SECONDS === 'number' ? environment.DEEPSEEK_TIMEOUT_SECONDS : typeof environment.DEEPSEEK_TIMEOUT_SECONDS === 'string' ? Number(environment.DEEPSEEK_TIMEOUT_SECONDS) : undefined,
   });
   const routes = defaultRoutes();
-  routes.CHEAP.model = typeof environment.OPSMIND_CHEAP_MODEL === 'string' && environment.OPSMIND_CHEAP_MODEL.trim() ? environment.OPSMIND_CHEAP_MODEL : routes.CHEAP.model;
-  routes.STRONG.model = typeof environment.OPSMIND_STRONG_MODEL === 'string' && environment.OPSMIND_STRONG_MODEL.trim() ? environment.OPSMIND_STRONG_MODEL : routes.STRONG.model;
-  routes.FALLBACK.model = routes.CHEAP.model;
+  if (configuredRoutes) {
+    for (const profile of ['CHEAP', 'STRONG', 'FALLBACK'] as const) {
+      const route = configuredRoutes[profile];
+      if (route?.provider === 'deepseek' && allowlistedModel(route.model)) {
+        routes[profile] = { provider: 'deepseek', model: route.model };
+      }
+    }
+  } else {
+    if (allowlistedModel(environment.OPSMIND_CHEAP_MODEL)) routes.CHEAP.model = environment.OPSMIND_CHEAP_MODEL;
+    if (allowlistedModel(environment.OPSMIND_STRONG_MODEL)) routes.STRONG.model = environment.OPSMIND_STRONG_MODEL;
+    routes.FALLBACK.model = routes.CHEAP.model;
+  }
   return new ModelGateway({ routes, providers: { deepseek: provider } });
 }
 
-export function buildSiteRuntime(environment: SiteEnvironment, repositories: SiteRepositories): SiteRuntime {
+export function buildSiteRuntime(
+  environment: SiteEnvironment,
+  repositories: SiteRepositories,
+  configuration?: ConfigSnapshot,
+  options: RuntimeBuildOptions = {},
+): SiteRuntime {
   return {
-    gateway: buildProductionGateway(environment),
-    toolRegistry: new ToolRegistry(),
+    gateway: buildProductionGateway(environment, configuration?.routes),
+    toolRegistry: configuration
+      ? new ToolRegistry(defaultToolRegistrations({ knowledgeDocuments: configuration.knowledgeDocuments }))
+      : new ToolRegistry(),
     repositories,
     environment,
+    configuration,
+    preview: options.preview === true,
+    draftRevision: options.draftRevision ?? null,
   };
 }
 
@@ -169,7 +211,14 @@ export function checkpointFromState(state: OpsAgentState, lease: ConversationLea
   };
 }
 
-function baseRun(owner: OwnerIdentity, input: ChatInput, requestId: string, runId: string, threadId: string, sourceContext: SafeSourceContext, startedAt: string): RunRecord {
+function baseRun(owner: OwnerIdentity, input: ChatInput, requestId: string, runId: string, threadId: string, sourceContext: SafeSourceContext, startedAt: string, runtime: SiteRuntime): RunRecord {
+  const configuration = runtime.configuration;
+  const buildSha = typeof runtime.environment.OPSMIND_BUILD_SHA === 'string' && runtime.environment.OPSMIND_BUILD_SHA.trim()
+    ? runtime.environment.OPSMIND_BUILD_SHA.trim().slice(0, 256)
+    : 'unknown';
+  const appVersion = typeof runtime.environment.OPSMIND_APP_VERSION === 'string' && runtime.environment.OPSMIND_APP_VERSION.trim()
+    ? runtime.environment.OPSMIND_APP_VERSION.trim().slice(0, 256)
+    : 'opsmind-sites-mvp1';
   return {
     runId,
     requestId,
@@ -189,7 +238,17 @@ function baseRun(owner: OwnerIdentity, input: ChatInput, requestId: string, runI
     completedAt: null,
     durationMs: null,
     errorCode: null,
-    runtimeMetadata: { app_version: 'opsmind-sites-mvp1', build_sha: 'unknown', cheap_profile: 'deepseek', strong_profile: 'deepseek', fallback_profile: 'deepseek' },
+    runtimeMetadata: {
+      app_version: appVersion,
+      build_sha: buildSha,
+      cheap_profile: configuration?.routes.CHEAP.model ?? 'deepseek',
+      strong_profile: configuration?.routes.STRONG.model ?? 'deepseek',
+      fallback_profile: configuration?.routes.FALLBACK.model ?? 'deepseek',
+      configuration_snapshot_id: configuration?.snapshotId ?? BUILTIN_CONFIG_VERSION_ID,
+      configuration_version_id: configuration?.versionId ?? BUILTIN_CONFIG_VERSION_ID,
+      configuration_draft_revision: runtime.draftRevision == null ? '' : String(runtime.draftRevision),
+      preview: runtime.preview === true ? 'true' : 'false',
+    },
   };
 }
 
@@ -253,7 +312,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
   let safeSourceContext = initialIdentity.safeSourceContext;
   const siteId = initialIdentity.siteId;
   const startedAt = now();
-  let run = baseRun(owner, input, requestId, runId, threadId, safeSourceContext, startedAt);
+  let run = baseRun(owner, input, requestId, runId, threadId, safeSourceContext, startedAt, runtime);
   try {
     await runtime.repositories.runs.createStarted(run);
   } catch (error) {
@@ -282,7 +341,10 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
   let result: { state: OpsAgentState; trace: TraceStep[] };
   try {
     const state = createInitialState({ threadId, message: input.message, identity, context: lease.context });
-    result = await runAgentWithTrace(state, runtime.gateway, runtime.toolRegistry);
+    result = await runAgentWithTrace(state, runtime.gateway, runtime.toolRegistry, {
+      prompts: runtime.configuration?.prompts,
+      useConfiguredProfiles: Boolean(runtime.configuration),
+    });
   } catch (error) {
     const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error) };
     try { await runtime.repositories.runs.finalizeFailed({ run: failed }); } catch (persistenceError) { throw mapPersistenceError(persistenceError, runId); }
@@ -315,11 +377,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
     evidence: result.state.evidence.items,
     completedAt: now(),
     durationMs: durationMs(startedAt),
-    runtimeMetadata: {
-      ...run.runtimeMetadata,
-      build_sha: typeof runtime.environment.OPSMIND_BUILD_SHA === 'string' ? runtime.environment.OPSMIND_BUILD_SHA : 'unknown',
-      app_version: typeof runtime.environment.OPSMIND_APP_VERSION === 'string' ? runtime.environment.OPSMIND_APP_VERSION : 'opsmind-sites-mvp1',
-    },
+    runtimeMetadata: run.runtimeMetadata,
   };
   try {
     await runtime.repositories.runs.finalizeSucceeded({ run: succeeded });

@@ -4,6 +4,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import { ApiError } from './api';
 import { D1ConversationRepository } from './persistence/conversations';
 import { D1RunRepository } from './persistence/runs';
+import { D1ConfigRepository, D1FeedbackRepository } from './config';
 import type { SiteEnvironment, SiteRepositories } from './runtime';
 
 /**
@@ -19,6 +20,8 @@ export function siteRepositories(): SiteRepositories {
   return {
     conversations: new D1ConversationRepository(database),
     runs: new D1RunRepository(database),
+    config: new D1ConfigRepository(database),
+    feedback: new D1FeedbackRepository(database),
   };
 }
 
