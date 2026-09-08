@@ -1,30 +1,34 @@
 # MVP1 交付报告
 
 日期：2026-09-08
-
-产品冻结：`910ffefa9fa3e7b79221f6e9b72ae02eb575f85c`
+产品冻结：`0a02881635e33f1976af3719c821fe637d1483d7`
 
 ## 结论
 
-开发与独立代码验证已完成，可进入真实联调。MVP1 尚未发布，也尚未完整完成；以下绿灯不能替代真实模型、托管入口和部署证据。
+MVP1 已完成开发、独立验证和 Sites 私有发布。最终版本 3 部署终态 succeeded，服务端环境 revision 1。
 
-## 已有证据
+入口：[OpsMind](https://opsmind.wanghb0108907915.chatgpt.site)
 
-- 独立最终重跑通过 `55/55`：API 7、parity 13、Node 组合 15、Worker HTTP 2、runtime failure trace 4、storage 10、UI recovery 4。
-- `npx tsc --noEmit --pretty false --incremental false` 与 `npm run build` 均通过。构建包含 Vinext 客户端、服务端、RSC、SSR 和 API 路由产物。
-- 两个 Worker HTTP 用例在隔离 Miniflare 中执行真实 `executeChat`、LangGraph、四个只读工具、D1 Run/Conversation 仓储，并通过后续请求读取持久化历史；provider 是测试专用结构化队列，因此 mock 测试不等于真实模型通过。
-- 代码已覆盖自由提问、四个只读工具与知识检索、历史和逐 turn Run 关联、ASK_USER 后的多轮上下文与当前证据重新获取、真实安全 failure trace/known failed node，以及 owner 边界和 `user_id` 欺骗防护。C09 `log_search` 仍是已记录的能力缺口。
-- Reviewer 在同一冻结点已关闭两个 scoped P2 UI 路径。父本机还观察到未登录 `401`、本地 sign-in cookie 后 `/threads` `200 []`、缺 provider key 的 chat `502` 且无 mock 答案；这些是本机补充检查，不是 hosted 证明。
+账号内线上实际查询仍待用户确认；自动浏览器打开返回 queued，不代表已完成 owner 在线验收。
 
-## 联调与发布缺口
+## 验证证据
 
-- 真实 DeepSeek 请求尚未执行。key 尚未提供/配置；被忽略的 `.dev.vars` 模板为空，Sites env entries 为空。必须验证真实成功、超时和结构化失败路径。
-- 独立 Worker harness 未调用 built Vinext production route，也未验证真实 DeepSeek transport；Sites hosted owner-auth、匿名拒绝、伪造 ingress identity、private publication 和真实部署 query 仍待完成。
-- Site 已注册，但当前没有 saved/deployed 版本。实际保存、发布和 URL 终态由父在最后工具证据中补记；本报告不编造发布成功。
-- 全量 `oxlint .`、`oxfmt --check .` 仍会因未修改的通用 UI scaffold 和一项测试格式发现而退出 1；不扩大本次强制清理范围。依赖审查记录 5 个 high 条目、4 个依赖族的可达性判断，保留残余审查风险，不宣称 audit clean。
+- 最终冻结点完整回归 58/58，通过类型检查和构建；模型相关 scoped lint 通过，Astra Low 针对性评审通过。
+- 默认生产 DeepSeek Provider 在隔离 Worker 中真实工单查询、ASK_USER 和 continuation 均 HTTP 200；正常查询与续接各 7 个步骤，澄清 3 个步骤。
+- 真实 D1 迁移及新 Worker 中读取通过；运行 SUCCEEDED、线程 RESOLVED，续接 latest_run_id 与 checkpoint 一致。
+- 修复 Workerd 原生 fetch receiver TypeError；补齐所有模型阶段的合法枚举与字段合同。严格 parser 和 grounding 校验保持不变，无 retry/mock fallback。
+- 最终源码及 dist 的实际密钥扫描命中 0；密钥仅保存在被忽略本地配置及 Sites secret。线上匿名及伪造身份请求 /api/v1/threads 均 401（首次发布检查）。
+- 上述真实 provider 验证与测试队列 provider 的回归测试分开；隔离 Worker 不等于 hosted owner 查询或完整 Vinext 生产路由端到端实测。
 
-## 运行限制
+## 已交付范围
 
-中断的 `STARTED` 运行不会在 MVP1 自动恢复；已完成历史的持久化读取与安全失败 trace 已验证。5 个 high 依赖的可达性结论受当前功能路径限制，启用新路径时需复核。MVP1.1 的 Prompt、知识和模型配置功能不属于本次交付。
+自由提问，四个只读合成数据工具（工单、权限、故障、知识检索），多轮追问，持久化历史，每轮 Run、证据和安全失败 trace。站点仅供用户本人操作演示。
 
-角色模型只记录 dispatch 请求值（Developer/Tester 为 `gpt-5.6-luna / max`，Reviewer 为 `gpt-6-astra / low`，Reporter 为 `gpt-5.6-luna / max`），不构成运行时实际模型身份证明。
+## 保留限制
+
+- owner 账号内线上查询与浏览器体验未验证，需用户确认；不能宣称这些检查已通过。
+- 真实模型结果仍受概率性影响；遇到不合规输出会明确失败，不伪造成功。最终有限样例通过不代表全输入稳定性保证。
+- 全量 lint/format 仍有通用 scaffold 和格式发现；依赖审查保留 5 个 high 条目，按当前路径判断可达性，未宣称 audit clean。
+- 中断的 STARTED 运行不会自动恢复。MVP1.1 的知识、Prompt、模型配置和 C09 log_search 不属于本次交付。
+
+模型角色按 dispatch 请求记录：开发、测试、交付为 Luna Max，评审为 Astra Low。

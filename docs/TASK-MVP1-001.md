@@ -1,6 +1,6 @@
 # TASK-MVP1-001 — All-Sites launch foundation
 
-Status: CODE_READY_AWAITING_PROVIDER_AND_DEPLOYMENT (product freeze: `910ffefa9fa3e7b79221f6e9b72ae02eb575f85c`; real provider, hosted validation and deployment pending).
+Status: PRIVATELY_DEPLOYED_OWNER_ACCEPTANCE_PENDING (product freeze: `0a02881635e33f1976af3719c821fe637d1483d7`; version 3 succeeded; 58/58, real Worker and build passed; owner online query unverified).
 
 ## Outcome
 Target: an owner can access a private Sites-hosted OpsMind workspace and send free text through a real model-driven read-only loop with persisted, inspectable results. Sites owns frontend, runtime and D1; no external Python application server.
@@ -36,6 +36,6 @@ Target: an owner can access a private Sites-hosted OpsMind workspace and send fr
 - User-confirmed substantive migration tradeoffs documented in ADR before claiming parity.
 
 ## Not yet accepted
-At product freeze `910ffefa…`, the fresh independent rerun passed `55/55`: API 7, parity 13, Node composition 15, Worker HTTP 2, runtime failure trace 4, storage 10, and UI recovery 4. TypeScript check and `npm run build` also passed. The Worker HTTP cases execute the real service graph and D1 repositories in isolated Miniflare, with a test-only structured provider; they do not validate the built Vinext application route or DeepSeek transport. The reviewer targeted re-review closed both scoped UI P2 findings.
+At `49226`, the test suite passed `58/58`, with TypeScript check and `npm run build` also passing. Default real Worker work-order, `ASK_USER`, continuation and D1 flows passed. The final freeze `0a028…` completes all prompt contracts after a Node structure-enumeration failure; Astra reviewer passed `3/3`, and the Tester’s final verification of this freeze is still in progress.
 
-Real DeepSeek validation has not run because the key is unavailable and not configured; hosted owner-auth, saved/deployed Site state, and a real deployed query are pending. Parent-observed local HTTP checks (anonymous `401`, signed-in empty `/threads` `200`, missing-key chat `502` without mock output) are supplemental local evidence, not hosted proof. Code and independent verification are complete for handoff to real integration, but MVP1 is not published or fully complete.
+The provider key is configured server-side and source/dist scanning found zero leakage. Sites version 2 is privately deployed at [opsmind version 2](https://opsmind.wanghb0108907915.chatgpt.site); the final Sites version 3 and owner’s actual online query remain pending. Code is ready for handoff, but MVP1 is not fully complete until the final Tester evidence and version 3 release state are recorded.

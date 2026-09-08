@@ -2,7 +2,7 @@
 
 Date: 2026-09-08
 
-Code freeze verified: `910ffefa9fa3e7b79221f6e9b72ae02eb575f85c`
+Code freeze verified: `0a02881635e33f1976af3719c821fe637d1483d7`
 
 Prior baseline used for defect discovery: `0ca92d01bbeea8b0d093dfdbb11370edeb9430e5`
 
@@ -11,7 +11,7 @@ not use the developer reports as pass evidence. The initial independent run
 reproduced a D1 `too many terms in compound SELECT` failure in a seven-step
 work-order finalization and misclassification of generic trigger failures.
 The final commit was rerun after those fixes, together with the failure-trace,
-UI projection, and UI recovery fixes.
+UI projection, UI recovery, Worker fetch binding, and structured-prompt fixes.
 
 ## Commands and results
 
@@ -21,21 +21,27 @@ All commands ran from the repository root.
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---: | ------------------------------------------------------------------------------------------------------------------- |
 | `npx tsc --noEmit --pretty false --incremental false`                                                                                                                |    0 | TypeScript check passed                                                                                             |
 | `npm run build`                                                                                                                                                      |    0 | Vinext client, server, RSC, client, and SSR stages passed; all app/API routes emitted                               |
+| `if rg -q '^DEEPSEEK_API_KEY=[^[:space:]]' .dev.vars 2>/dev/null; then echo DEEPSEEK_API_KEY_CONFIGURED; else echo DEEPSEEK_API_KEY_MISSING; fi`                    |    0 | Key presence check returned `DEEPSEEK_API_KEY_CONFIGURED`; the value was never printed                            |
 | `node --import tsx --test tests/independent/worker-http.test.ts`                                                                                                     |    0 | **2/2 passed** through an isolated Miniflare Worker HTTP entrypoint                                                 |
-| `node --import tsx --test tests/api/*.test.ts tests/parity/*.test.ts tests/storage/*.test.ts tests/runtime/*.test.ts tests/independent/*.test.ts tests/ui/*.test.ts` |    0 | **55/55 passed**                                                                                                    |
+| `node --import tsx --test tests/api/*.test.ts tests/parity/*.test.ts tests/storage/*.test.ts tests/runtime/*.test.ts tests/independent/*.test.ts tests/ui/*.test.ts` |    0 | **58/58 passed** after the live-provider transport and prompt fixes                                                |
+| `set -a; source .dev.vars; set +a; ./node_modules/.bin/tsx /private/tmp/opsmind-live-node-graph.mts`                                                                  |    1 | Real Node graph reached `generate_response` after six completed nodes, then returned `MODEL_STRUCTURED_OUTPUT_INVALID` |
+| `set -a; source .dev.vars; set +a; ./node_modules/.bin/tsx /private/tmp/opsmind-live-node-clarification.mts`                                                          |    1 | Real Node ASK_USER first run reached `WAITING_USER`; continuation reached `select_tool` then returned `MODEL_STRUCTURED_OUTPUT_INVALID` |
+| `set -a; source .dev.vars; set +a; node /private/tmp/opsmind-live-provider-run.mjs`                                                                                   |    0 | Default production provider inside an isolated Worker passed work-order, ASK_USER, continuation, and D1 rereads at this SHA |
 | `npx oxlint tests/independent/runtime-d1-composition.test.ts tests/runtime/failure-trace.test.ts tests/storage/d1-repository.test.ts`                                |    0 | New/changed test files lint clean                                                                                   |
+| `npx oxlint tests/parity/model-contract.test.ts lib/agent/model.ts lib/agent/prompts.ts`                                                                             |    0 | Model transport and structured-prompt files lint clean                                                            |
 | `npx oxlint tests/independent/worker-http.test.ts tests/independent/worker-e2e-entry.ts`                                                                             |    0 | Full Worker test entry and HTTP test lint clean                                                                     |
 | `npx oxfmt --check tests/independent/worker-http.test.ts tests/independent/worker-e2e-entry.ts`                                                                      |    0 | Full Worker test entry and HTTP test format clean                                                                   |
 | `npx oxfmt --check tests/independent/runtime-d1-composition.test.ts tests/runtime/failure-trace.test.ts tests/storage/d1-repository.test.ts`                         |    1 | Only `tests/runtime/failure-trace.test.ts` has formatting findings; no test execution impact                        |
+| `npx oxfmt --check tests/parity/model-contract.test.ts lib/agent/model.ts lib/agent/prompts.ts`                                                                       |    1 | The two product files have formatting findings; the new model-contract test is clean                              |
 | `npx oxlint tests/independent/*.ts tests/runtime/*.ts tests/storage/*.ts tests/ui/*.ts`                                                                              |    0 | All independent, runtime, storage, and UI test files lint clean                                                     |
 | `npx oxlint .`                                                                                                                                                       |    1 | Findings are listed below; all are in unchanged generic UI scaffold files                                           |
-| `npx oxfmt --check .`                                                                                                                                                |    1 | 22 repository files reported formatting differences; this is a repository hygiene result, not a failed runtime test |
+| `npx oxfmt --check .`                                                                                                                                                |    1 | 23 repository files reported formatting differences; this is a repository hygiene result, not a failed runtime test |
 | `git diff --check HEAD^ HEAD`                                                                                                                                        |    1 | Markdown hardbreak whitespace remains in this release commit; no runtime impact                                     |
 
 The combined test count is:
 
 - API: 7 passed.
-- Parity: 13 passed.
+- Parity: 16 passed, including the three model transport and structured-prompt checks added at the final SHA.
 - Independent LangGraph/D1 composition: 15 Node tests plus 2 Worker HTTP tests passed.
 - Failure-trace runtime regression: 4 passed.
 - Storage regression: 10 passed.
@@ -49,6 +55,43 @@ database, and dispose it after each case. The Worker HTTP tests use a fresh
 temporary Miniflare `d1Persist` directory, apply the same migration through a
 test-only Worker endpoint, and dispose the Worker and directory after each
 case. Neither path uses the demonstration DB.
+
+## Real-provider integration
+
+The key presence check passed without exposing its value. Temporary live
+harnesses under `/private/tmp` were used only for this independent run and were
+not added to the repository. They used the actual `DeepSeekProvider`,
+`ModelGateway`, LangGraph graph, registered tools, and an isolated D1-backed
+Miniflare Worker; no production mock provider or mock switch was used.
+
+At the final SHA, the default production provider inside the Worker passed a
+real work-order request with HTTP 200, `completed`/`RESOLVED` status, one
+evidence item, and seven completed graph nodes. The missing-identifier request
+returned HTTP 200 `waiting_user` with three completed nodes and no evidence.
+The continuation on the same thread returned HTTP 200 `completed`/`RESOLVED`
+with one evidence item and seven completed nodes. Fresh Worker requests read
+the persisted records: the first run was `SUCCEEDED`, the first thread became
+`RESOLVED` with two turns, and the continuation run was `SUCCEEDED` with
+`latest_run_id` and checkpoint `latest_run_id` set to the continuation run.
+The Worker binding check returned `configured=true`; an unauthenticated GET to
+the DeepSeek host returned HTTP 401, showing outbound fetch reachability.
+
+At the prior SHA, before the Worker fetch fix, the same default Worker application path returned
+502 `MODEL_INVOCATION_FAILED` with no trace, while the test-only arrow fetch
+wrapper completed six real DeepSeek POSTs with HTTP 200. A separate safe
+receiver probe showed that calling a Worker native fetch stored as an object
+method raised `TypeError`. The final SHA extracts the fetch function before
+calling it, and the model-contract test covers that receiver behavior.
+
+The default Node live probes provide narrower historical evidence from the
+prior SHA. One real normal-flow attempt reached the tool and review nodes, then failed at
+`generate_response` with `MODEL_STRUCTURED_OUTPUT_INVALID`; one real
+`ASK_USER` attempt returned `WAITING_USER`, but its continuation failed at
+`select_tool` with the same safe error category. Earlier test-only wrapper
+diagnostics completed an ASK_USER continuation, and the final default Worker
+run completed both flows. These Node failures are recorded as observed live
+model-output variability and are not converted into a blanket provider pass or
+a confirmed deterministic product defect.
 
 ## Independent coverage
 
@@ -104,27 +147,40 @@ hosted-cookie evidence.
 Observed functional blockers at the frozen SHA:
 
 - P0: none in the tested scope.
-- P1: none in the tested Node LangGraph + isolated D1 + Worker HTTP scope. The compound
-  SELECT, generic trigger classification, truthful failure trace, and UI
-  `owner_user_id` recognition defects found during independent testing are
+- P1: none in the tested final Worker path. The compound SELECT, generic trigger
+  classification, truthful failure trace, UI `owner_user_id` recognition, and
+  Worker native-fetch receiver defects found during independent testing are
   fixed and covered by the final rerun. The final commit's four UI recovery
-  guards also pass.
-- P2: the single failure-trace test formatting finding is for reviewer cleanup;
-  it does not change behavior. Full lint also has the scaffold findings below.
+  guards and three model-contract checks also pass. Two narrower default Node
+  live probes still returned safe schema-validation failures after reaching
+  the graph's tool/review stages; those observations are recorded above and
+  are not counted as a deterministic blocker because the final default Worker
+  run completed both flows. These Node observations were made before the final
+  prompt-contract commit and were not rerun after the final SHA, per the
+  independent test scope.
+- P2: the scoped format check reports findings in `lib/agent/model.ts` and
+  `lib/agent/prompts.ts`, and the earlier failure-trace test has a formatting
+  finding; these are reviewer cleanup items. Full lint also has the scaffold
+  findings below.
 
-Release evidence is still incomplete and must not be described as a live pass:
+Release evidence is still incomplete and must not be described as a complete
+environment pass:
 
-- `LIVE_PROVIDER_NOT_RUN`: the DeepSeek key is unavailable. No real model
-  request was sent, and no successful model result was mocked into production.
+- `LIVE_PROVIDER_MEASURED`: the configured DeepSeek key was checked by boolean
+  only. The final default Worker run made real provider requests and completed
+  the work-order and ASK_USER continuation flows with isolated D1 persistence.
+  The narrower Node probes had the safe schema-validation failures described
+  above, so live model reliability is only partially evidenced across runtimes.
 - `VINEXT_WORKER_ROUTE_NOT_RUN`: the full service graph now runs inside an
   isolated Miniflare Worker through the test-only HTTP entrypoint described
   above. The built Vinext application route itself was not invoked in this
   independent Worker harness; the parent separately exercised the local
-  dev-server route. This does not validate DeepSeek transport.
-- `HOSTED_AUTH_DEPLOYMENT_NOT_RUN`: this tester did not use Sites tools, a
-  browser, DOM/screenshot QA, hosted cookies, or private publication. Automatic
-  interrupted-run recovery is outside MVP1 scope; durable completed-history
-  reads through new repository instances were verified.
+  dev-server route.
+- `HOSTED_AUTH_OWNER_QUERY_NOT_RUN`: this tester did not use Sites tools, a
+  browser, DOM/screenshot QA, hosted cookies, or private publication, and did
+  not independently verify the deployed owner's private history query.
+  Automatic interrupted-run recovery is outside MVP1 scope; durable
+  completed-history reads through new repository instances were verified.
 
 For context, the parent separately observed the local dev HTTP flow after
 initializing the matching Wrangler persistent D1 state: the local
@@ -156,5 +212,7 @@ The full `npx oxlint .` exit-1 findings are:
   by this full lint invocation.
 
 The final decision therefore has green deterministic/runtime composition
-evidence at the frozen SHA, with live-provider, Vinext Worker route, hosted-auth,
-and deployment evidence explicitly pending.
+evidence and green default production-provider Worker evidence at
+`0a02881635e33f1976af3719c821fe637d1483d7`. Built Vinext route, hosted owner
+auth/history, browser QA, and interrupted-run recovery remain outside this
+independent evidence.

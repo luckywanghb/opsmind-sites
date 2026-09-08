@@ -1,9 +1,10 @@
 # MVP1 backend implementation
 
-Status: implementation complete for the assigned backend scope. Independent
-Node/D1 and full-service Worker HTTP verification passed at the product freeze;
-real-provider, built Vinext route, hosted-auth and deployment verification remain
-release gates.
+Status: implementation complete for the assigned backend scope. The `49226`
+verification passed `58/58`, TypeScript/build passed, and default real Worker
+work-order, `ASK_USER`, continuation and D1 flows passed. Final Tester
+verification of product freeze `0a02881635e33f1976af3719c821fe637d1483d7`, the
+owner online query and final Sites version 3 remain pending.
 
 The implementation records the requested developer dispatch as
 `gpt-5.6-luna` with `max` reasoning. No runtime attestation is claimed here;
@@ -103,16 +104,17 @@ foreign owners.
   failure released the claim, and the request surfaced
   `MODEL_INVOCATION_FAILED` with HTTP 502.
 - `npm run build`: passed and emitted all six API routes plus the app route.
-- At product freeze `910ffefa…`, the fresh independent combined suite passed
-  55/55: API 7, parity 13, Node composition 15, Worker HTTP 2, runtime failure
-  trace 4, storage 10, and UI recovery 4. The final TypeScript check and
-  `npm run build` also passed.
+- At `49226`, the suite passed `58/58`; TypeScript check and `npm run build`
+  also passed. The final freeze `0a028…` completes all prompt contracts after
+  a Node structure-enumeration failure; Astra reviewer passed `3/3`, while the
+  Tester’s final rerun of that freeze remains in progress.
 - The independent Worker HTTP cases used a test-only provider and an isolated
   Miniflare Worker. They do not prove the built Vinext application route or a
   real DeepSeek response.
 
-No configured DeepSeek query, hosted private-auth flow, saved/deployed Site, or
-real deployment query is evidenced here. Parent-observed local HTTP checks are
-supplemental and do not establish hosted proof. Interrupted STARTED claims do
-not automatically recover in MVP1. P1-012 dirty log files and capability
-changes were not copied.
+The provider key is configured server-side and source/dist scanning found zero
+leakage. Sites version 2 is privately deployed at
+https://opsmind.wanghb0108907915.chatgpt.site; final Sites version 3 and the
+owner’s online query remain pending. Interrupted STARTED claims do not
+automatically recover in MVP1. P1-012 dirty log files and capability changes
+were not copied.
