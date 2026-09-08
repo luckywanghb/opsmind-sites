@@ -1,4 +1,5 @@
 import { ToolRegistry } from './tools';
+import { CLARIFICATION_TARGETS, GROUNDING_LIMITATIONS } from './types';
 import type { ModelMessage } from './model';
 import type {
   GroundedTerminalMode,
@@ -179,8 +180,17 @@ export function groundedPlanMessages(
           terminal_mode: mode,
           presentation_intent: 'one enum appropriate to the mode',
           evidence_references: '[{evidence_id, path}]',
-          limitation: 'one limitation enum',
-          clarification_target: 'one target enum',
+          limitation: {
+            allowed_values: GROUNDING_LIMITATIONS,
+            rule:
+              mode === 'ASK_USER'
+                ? 'Use EVIDENCE_INSUFFICIENT when no current-run evidence is available. This field is a limitation enum; never copy clarification_target into it.'
+                : 'Choose exactly one value from allowed_values.',
+          },
+          clarification_target: {
+            allowed_values: CLARIFICATION_TARGETS,
+            rule: 'Choose the missing user-suppliable input. This value belongs only in clarification_target.',
+          },
         },
       }),
     },

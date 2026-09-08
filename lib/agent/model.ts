@@ -447,13 +447,14 @@ export class DeepSeekProvider implements ModelProvider {
     const started = Date.now();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.options.timeoutSeconds * 1_000);
+    const fetchFn = this.options.fetchFn;
     const input = request.messages.map((message) => ({
       type: 'message',
       role: message.role,
       content: message.content,
     }));
     try {
-      const response = await this.options.fetchFn(`${this.options.baseUrl}/responses`, {
+      const response = await fetchFn(`${this.options.baseUrl}/responses`, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${this.options.apiKey}`,
