@@ -51,6 +51,10 @@ import {
   type UiTurn,
 } from '@/lib/ui-api';
 import { cn } from '@/lib/utils';
+import {
+  shouldRenderInspectorSheet,
+  useIsDesktopInspectorViewport,
+} from '@/hooks/use-inspector-viewport';
 
 import { ConversationSidebar } from './ConversationSidebar';
 import { RunInspector } from './RunInspector';
@@ -360,6 +364,7 @@ export function ChatWorkspace() {
   >({});
   const [runLoadingId, setRunLoadingId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const isDesktopInspectorViewport = useIsDesktopInspectorViewport();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const detailRequestRef = useRef(0);
   const conversationGenerationRef = useRef(0);
@@ -725,6 +730,10 @@ export function ChatWorkspace() {
   const selectedRunLoading = Boolean(
     selectedRunId && runLoadingId === selectedRunId,
   );
+  const inspectorSheetOpen = shouldRenderInspectorSheet(
+    inspectorOpen,
+    isDesktopInspectorViewport,
+  );
 
   return (
     <SidebarProvider defaultOpen>
@@ -902,7 +911,12 @@ export function ChatWorkspace() {
         </div>
       </SidebarInset>
 
-      <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
+      <Sheet
+        open={inspectorSheetOpen}
+        onOpenChange={(open) => {
+          if (!open) setInspectorOpen(false);
+        }}
+      >
         <SheetContent
           side="right"
           className="opsmind-inspector-sheet w-[min(94vw,420px)] max-w-none p-0 sm:max-w-none xl:hidden"
