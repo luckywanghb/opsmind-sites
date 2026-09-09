@@ -85,11 +85,13 @@ void test('grounding renders only declared current-run source fields', () => {
 
   assert.equal(
     rendered,
-    '来源 work_order_query：状态=APPROVING；来源 work_order_query：已等待=4 小时；来源 work_order_query：源异常标记=false',
+    '工单查询结果：\n• 状态：审批中\n• 已等待：4 小时\n• 源异常标记：否',
   );
   assert.equal(rendered.includes('正常'), false);
   assert.equal(rendered.includes('超时'), false);
   assert.equal(rendered.includes('SLA'), false);
+  assert.equal(rendered.includes('来源 work_order_query'), false);
+  assert.equal(rendered.includes('\\'), false);
 });
 
 void test('NOT_FOUND renders only a typed not-found status', () => {
@@ -120,9 +122,25 @@ void test('NOT_FOUND renders only a typed not-found status', () => {
   );
   assert.equal(
     rendered,
-    '来源 work_order_query：查询结果状态=not_found；该来源没有匹配记录，无法提供未返回的业务事实。',
+    '工单查询结果：未找到匹配记录，无法提供未返回的业务事实。',
   );
   assert.equal(rendered.includes('WO-UNSEEN'), false);
+});
+
+void test('insufficient evidence does not infer a match explanation', () => {
+  const evidence = workOrderEvidence('E1', {
+    keyFields: { result_status: 'insufficient_evidence' },
+    metadata: { result_status: 'insufficient_evidence' },
+  });
+
+  const rendered = renderGroundedResponse(
+    plan([{ evidenceId: 'E1', path: 'metadata.result_status' }]),
+    [evidence],
+    REGISTRY,
+  );
+
+  assert.equal(rendered, '工单查询结果：当前证据不足。');
+  assert.equal(rendered.includes('唯一匹配'), false);
 });
 
 void test('invalid, forged, duplicate, and old evidence references fail closed before rendering', () => {
@@ -216,6 +234,96 @@ void test('a found result cannot be relabeled as NOT_FOUND', () => {
 
   assert.equal(
     rendered,
-    '来源 work_order_query：状态=APPROVING；当前没有可引用的来源字段，无法提供匹配记录之外的业务事实。',
+    '工单查询结果：\n• 状态：审批中\n\n当前没有可引用的来源字段，无法提供匹配记录之外的业务事实。',
+  );
+});
+
+void test('grounding renders permission arrays and source punctuation as readable text', () => {
+  const evidence: EvidenceItem = {
+    evidenceId: 'E1',
+    source: 'permission_query',
+    summary: 'typed permission snapshot',
+    keyFields: {
+      result_status: 'found',
+      user_id: 'U10023',
+      system_id: 'EquipFlow',
+      roles: ['EQUIPMENT_VIEWER'],
+      permissions: ['EQUIPMENT_VIEW'],
+      missing_permissions: ['EQUIPMENT_LEDGER_VIEW'],
+    },
+    metadata: { result_status: 'found' },
+    artifactRef: null,
+    timestamp: '2026-09-07T00:00:00.000Z',
+  };
+
+  const rendered = renderGroundedResponse(
+    plan([
+      { evidenceId: 'E1', path: 'missing_permissions' },
+      { evidenceId: 'E1', path: 'permissions' },
+    ]),
+    [evidence],
+    REGISTRY,
+  );
+
+  assert.equal(
+    rendered,
+    '权限查询结果：\n• 缺失权限：EQUIPMENT_LEDGER_VIEW\n• 已分配权限：EQUIPMENT_VIEW',
+  );
+  assert.equal(rendered.includes('\\_'), false);
+});
+
+void test('grounding marks invisible controls without escaping ordinary source punctuation', () => {
+  const evidence = workOrderEvidence('E1', {
+    keyFields: { status: 'STATE: A; B\nNEXT\u200b' },
+  });
+  const rendered = renderGroundedResponse(
+    plan([{ evidenceId: 'E1', path: 'status' }]),
+    [evidence],
+    REGISTRY,
+  );
+
+  assert.equal(
+    rendered,
+    '工单查询结果：\n• 状态：STATE: A; B\nNEXT[控制字符 U+200B]',
+  );
+  assert.equal(rendered.includes('\\u200b'), false);
+});
+
+void test('unknown enum values remain literal instead of reading mapping prototypes', () => {
+  for (const value of ['constructor', 'toString', '__proto__']) {
+    const rendered = renderGroundedResponse(
+      plan([{ evidenceId: 'E1', path: 'status' }]),
+      [workOrderEvidence('E1', { keyFields: { status: value } })],
+      REGISTRY,
+    );
+
+    assert.equal(rendered, `工单查询结果：\n• 状态：${value}`);
+    assert.equal(rendered.includes('function Object'), false);
+    assert.equal(rendered.includes('[object Object]'), false);
+  }
+});
+
+void test('grounding keeps same-source evidence records separate', () => {
+  const first = workOrderEvidence('E1', {
+    keyFields: { work_order_id: 'WO20260001', status: 'APPROVING' },
+  });
+  const second = workOrderEvidence('E2', {
+    keyFields: { work_order_id: 'WO20260002', status: 'IN_PROGRESS' },
+  });
+
+  const rendered = renderGroundedResponse(
+    plan([
+      { evidenceId: 'E1', path: 'work_order_id' },
+      { evidenceId: 'E1', path: 'status' },
+      { evidenceId: 'E2', path: 'work_order_id' },
+      { evidenceId: 'E2', path: 'status' },
+    ]),
+    [first, second],
+    REGISTRY,
+  );
+
+  assert.equal(
+    rendered,
+    '工单查询结果：\n• 工单编号：WO20260001\n• 状态：审批中\n\n工单查询结果：\n• 工单编号：WO20260002\n• 状态：处理中',
   );
 });

@@ -203,14 +203,101 @@ export function validateEvidenceReferences(
   return resolved;
 }
 
-function formatValue(value: JsonValue, presentation: { unit?: string }): string {
-  let rendered: string;
-  if (typeof value === 'boolean') rendered = value ? 'true' : 'false';
-  else if (Array.isArray(value)) rendered = value.length ? value.map((item) => typeof item === 'boolean' ? (item ? 'true' : 'false') : typeof item === 'string' || typeof item === 'number' ? String(item) : JSON.stringify(item)).join('、') : '（空）';
-  else if (isRecord(value)) rendered = JSON.stringify(value, Object.keys(value).sort());
-  else if (typeof value === 'number') rendered = Number.isInteger(value) ? String(value) : String(value);
-  else rendered = String(value);
-  return `${escapeUntrustedText(rendered)}${escapeUntrustedText(presentation.unit ?? '')}`;
+const SOURCE_TITLES: Record<string, string> = {
+  work_order_query: '工单查询',
+  permission_query: '权限查询',
+  incident_query: '事件查询',
+  knowledge_search: '知识检索',
+};
+
+const RESULT_STATUS_LABELS: Record<string, string> = {
+  found: '已找到',
+  not_found: '未找到',
+  insufficient_evidence: '证据不足',
+};
+
+// These are display translations for the bounded synthetic source codes.
+// Values outside this known set remain unchanged.
+const WORK_ORDER_STATUS_LABELS: Record<string, string> = {
+  APPROVING: '审批中',
+  IN_PROGRESS: '处理中',
+  PENDING_ACCEPTANCE: '待验收',
+  REOPENED: '已重新打开',
+  CLOSED: '已关闭',
+};
+
+const INCIDENT_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: '进行中',
+  INVESTIGATING: '调查中',
+  DEGRADED: '服务降级',
+};
+
+const ENUM_LABELS: Record<string, Record<string, Record<string, string>>> = {
+  work_order_query: {
+    result_status: RESULT_STATUS_LABELS,
+    status: WORK_ORDER_STATUS_LABELS,
+  },
+  permission_query: { result_status: RESULT_STATUS_LABELS },
+  incident_query: {
+    result_status: RESULT_STATUS_LABELS,
+    incident_status: INCIDENT_STATUS_LABELS,
+  },
+  knowledge_search: { result_status: RESULT_STATUS_LABELS },
+};
+
+function ownValue<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+}
+
+function ownLabel(table: Record<string, string>, key: string): string | undefined {
+  return ownValue(table, key);
+}
+
+/**
+ * The UI renders the reply as a React text node. Keep ordinary punctuation
+ * and identifiers intact; mark control/format characters visibly instead of
+ * leaking Markdown escape syntax such as `\\_` or `\\n` to the user.
+ */
+function displayText(value: string): string {
+  let result = '';
+  for (const character of value.replace(/\r\n?/g, '\n')) {
+    const codepoint = character.codePointAt(0) ?? 0;
+    if (character === '\n') result += '\n';
+    else if (codepoint < 0x20 || (codepoint >= 0x7f && codepoint <= 0x9f) || codepoint === 0x2028 || codepoint === 0x2029 || isFormatControl(codepoint)) result += `[控制字符 U+${codepoint.toString(16).toUpperCase().padStart(4, '0')}]`;
+    else result += character;
+  }
+  return result;
+}
+
+function displayValue(value: JsonValue): string {
+  if (value === null) return '—';
+  if (typeof value === 'string') return displayText(value);
+  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'number') return String(value);
+  if (Array.isArray(value)) return value.length ? value.map(displayValue).join('、') : '无';
+  return Object.entries(value).map(([key, item]) => `${displayText(key)}：${displayValue(item)}`).join('；');
+}
+
+function displayFieldValue(source: string, fieldName: string, value: JsonValue): string {
+  if (typeof value === 'string') {
+    const sourceLabels = ownValue(ENUM_LABELS, source);
+    const fieldLabels = sourceLabels && ownValue(sourceLabels, fieldName);
+    const knownLabel = fieldLabels && ownLabel(fieldLabels, value);
+    if (knownLabel !== undefined) return knownLabel;
+  }
+  return displayValue(value);
+}
+
+function renderEvidenceGroup(source: string, references: ResolvedEvidenceReference[], presentationIntent: string): string {
+  const statusReference = references.find((reference) => reference.fieldName === 'result_status');
+  const rawStatus = statusReference && typeof statusReference.value === 'string' ? statusReference.value : null;
+  const fields = references.filter((reference) => reference.fieldName !== 'result_status');
+  let heading = `${ownLabel(SOURCE_TITLES, source) ?? `来源 ${displayText(source)}`}结果：`;
+  if (rawStatus === 'not_found') heading += presentationIntent === 'NOT_FOUND' ? '未找到匹配记录，无法提供未返回的业务事实。' : '未找到匹配记录。';
+  else if (rawStatus === 'insufficient_evidence') heading += '当前证据不足。';
+  else if (statusReference && fields.length === 0) heading += `${displayFieldValue(source, 'result_status', statusReference.value)}。`;
+  const lines = fields.map((reference) => `• ${displayText(reference.presentation.label)}：${displayFieldValue(source, reference.fieldName, reference.value)}${displayText(reference.presentation.unit ?? '')}`);
+  return [heading, ...lines].join('\n');
 }
 
 function limitationText(limitation: GroundingLimitation, semantics: Set<string>): string | null {
@@ -235,11 +322,18 @@ export function renderGroundedResponse(
 ): string {
   const resolved = validateEvidenceReferences(plan, evidence, registry, expectedTerminalMode);
   if (plan.terminalMode === 'END_CONVERSATION') return '';
-  const parts = resolved.map((reference) => `来源 ${reference.item.source}：${escapeUntrustedText(reference.presentation.label)}=${formatValue(reference.value, reference.presentation)}`);
+  const grouped = new Map<string, ResolvedEvidenceReference[]>();
+  for (const reference of resolved) {
+    const groupKey = `${reference.item.evidenceId ?? reference.item.source}:${reference.item.source}`;
+    const references = grouped.get(groupKey);
+    if (references) references.push(reference);
+    else grouped.set(groupKey, [reference]);
+  }
+  const parts = [...grouped.values()].map((references) => renderEvidenceGroup(references[0].item.source, references, plan.presentationIntent));
   const semantics = new Set(resolved.map((reference) => reference.presentation.semantic ?? 'fact'));
   if (plan.presentationIntent === 'NOT_FOUND') {
     const notFound = resolved.some((reference) => reference.fieldName === 'result_status' && reference.value === 'not_found');
-    parts.push(notFound ? '该来源没有匹配记录，无法提供未返回的业务事实。' : '当前没有可引用的来源字段，无法提供匹配记录之外的业务事实。');
+    if (!notFound) parts.push('当前没有可引用的来源字段，无法提供匹配记录之外的业务事实。');
   } else if (plan.presentationIntent === 'FACTS_WITH_LIMITATION' || plan.presentationIntent === 'LIMITED_FACTS') {
     const text = limitationText(plan.limitation, semantics) ?? (plan.limitation === 'NONE' ? '当前来源未提供原因、SLA 或阈值字段，无法据此得出未返回的业务结论。' : null);
     if (text) parts.push(text);
@@ -259,7 +353,7 @@ export function renderGroundedResponse(
   } else if (plan.terminalMode === 'TRANSFER_HUMAN') {
     parts.push('当前只能提供上述已引用来源字段；本次只读运行未执行修改，需要转人工处理。');
   }
-  return parts.length ? parts.join('；') : '当前没有可引用的来源字段，无法基于只读证据给出事实回复。';
+  return parts.length ? parts.join('\n\n') : '当前没有可引用的来源字段，无法基于只读证据给出事实回复。';
 }
 
 export const renderGroundedReply = renderGroundedResponse;

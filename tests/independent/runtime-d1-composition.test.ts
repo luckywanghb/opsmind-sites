@@ -407,11 +407,11 @@ void test('independent full work-order flow uses LangGraph, D1, snake_case API, 
 
     assert.equal(response.status, 'completed');
     assert.equal(response.final_status, 'RESOLVED');
-    assert.match(String(response.final_reply), /APPROVING/);
+    assert.match(String(response.final_reply), /审批中/);
     assert.match(String(response.final_reply), /U10108/);
     assert.match(String(response.final_reply), /4 小时/);
     assert.match(String(response.final_reply), /设备主管审批/);
-    assert.match(String(response.final_reply), /源异常标记=false/);
+    assert.match(String(response.final_reply), /源异常标记：否/);
     assert.deepEqual(
       provider.invocations.map((request: ModelRequest) => request.task),
       [
@@ -501,7 +501,7 @@ void test('ASK_USER continuation restores bounded context and reacquires current
     assert.equal(firstResponse.status, 'waiting_user');
     assert.equal(firstResponse.final_status, 'WAITING_USER');
     assert.ok(
-      String(firstResponse.final_reply).includes('EQUIPMENT\\_LEDGER\\_VIEW'),
+      String(firstResponse.final_reply).includes('EQUIPMENT_LEDGER_VIEW'),
     );
     assert.equal(
       (firstResponse.evidence as Array<JsonRecord>)[0]?.source,
