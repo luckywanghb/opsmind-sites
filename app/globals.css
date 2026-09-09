@@ -332,7 +332,7 @@ summary:focus-visible {
 }
 
 .opsmind-brand strong,
-.opsmind-brand span {
+.opsmind-brand div span {
   display: block;
 }
 
@@ -345,7 +345,7 @@ summary:focus-visible {
 
 .opsmind-brand div span {
   margin-top: 0.12rem;
-  color: #7a899c;
+  color: #5f6d7f;
   font-size: 0.64rem;
   letter-spacing: 0.01em;
 }
@@ -366,7 +366,7 @@ summary:focus-visible {
   position: relative;
   display: flex;
   align-items: center;
-  color: #8a98a9;
+  color: #5f6d7f;
 }
 
 .opsmind-history-search > svg {
@@ -589,7 +589,7 @@ summary:focus-visible {
   justify-items: start;
   gap: 0.32rem;
   padding: 1rem 0.45rem;
-  color: #7d8c9e;
+  color: #5f6d7f;
   font-size: 0.72rem;
 }
 
@@ -940,7 +940,7 @@ summary:focus-visible {
 
 .opsmind-prompt-carousel__header p:last-child {
   margin: 0.3rem 0 0;
-  color: #8a98a9;
+  color: #5f6d7f;
   font-size: 0.72rem;
   line-height: 1.5;
 }
@@ -1134,7 +1134,7 @@ summary:focus-visible {
 
 .opsmind-pending-copy {
   margin: 0.35rem 0 0;
-  color: #728196;
+  color: #5f6d7f;
   font-size: 0.79rem;
 }
 
@@ -1158,6 +1158,65 @@ summary:focus-visible {
 
 .opsmind-pending-dots span:nth-child(3) {
   animation-delay: 260ms;
+}
+
+.opsmind-progress-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.opsmind-progress-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.79rem;
+  line-height: 1.35;
+  color: #5f6d7f;
+}
+
+.opsmind-progress-item.is-active {
+  color: #37557f;
+}
+
+.opsmind-progress-item.is-failed {
+  color: #b1494f;
+}
+
+.opsmind-progress-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.95rem;
+  color: #7ea9e8;
+}
+
+.opsmind-progress-item.is-done .opsmind-progress-icon {
+  color: #5f9e7a;
+}
+
+.opsmind-progress-item.is-failed .opsmind-progress-icon {
+  color: #b1494f;
+}
+
+.opsmind-progress-label {
+  flex: none;
+}
+
+.opsmind-progress-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #5f6d7f;
+  font-size: 0.74rem;
+}
+
+.opsmind-progress-item.is-active .opsmind-progress-detail {
+  color: #4f6a94;
 }
 
 .opsmind-request-error {
@@ -1317,7 +1376,7 @@ summary:focus-visible {
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.45rem 0.15rem 0;
-  color: #9aa7b6;
+  color: #5f6d7f;
   font-size: 0.61rem;
 }
 
@@ -1446,7 +1505,7 @@ summary:focus-visible {
 }
 
 .opsmind-run-summary__duration {
-  color: #8a98a9;
+  color: #5f6d7f;
   font-family: var(--font-geist-mono), monospace;
   font-size: 0.62rem;
 }
@@ -1519,7 +1578,7 @@ summary:focus-visible {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
-  color: #8a98a9;
+  color: #5f6d7f;
   font-size: 0.67rem;
   line-height: 1.5;
 }
@@ -1618,7 +1677,7 @@ summary:focus-visible {
   align-items: center;
   gap: 0.5rem;
   margin-top: 0.35rem;
-  color: #9aa7b6;
+  color: #5f6d7f;
   font-size: 0.57rem;
 }
 

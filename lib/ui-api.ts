@@ -515,18 +515,110 @@ export async function getThreadDetail(
   };
 }
 
-export async function sendChat(
-  message: string,
-  threadId?: string,
-  signal?: AbortSignal,
-): Promise<UiChatResponse> {
-  const body: { message: string; thread_id?: string } = { message };
-  if (threadId) body.thread_id = threadId;
-  const payload = await requestJson('/api/v1/chat', {
-    method: 'POST',
-    body: JSON.stringify(body),
-    signal,
-  });
+/** One live progress signal emitted by the streaming chat endpoint. */
+export interface UiProgressEvent {
+  node: string;
+  phase: 'started' | 'completed' | 'failed' | (string & {});
+  detail?: string | null;
+}
+
+/** A rendered step in the pending-turn live progress list. */
+export interface UiProgressStep {
+  key: string;
+  node: string;
+  label: string;
+  detail: string | null;
+  status: 'active' | 'done' | 'failed';
+}
+
+export const NODE_PROGRESS_LABELS: Record<string, string> = {
+  understand_request: '意图识别',
+  decide_action: '规划下一步',
+  select_tool: '选择查询工具',
+  execute_tool: '调用工具查询',
+  review_tool_result: '分析查询结果',
+  generate_clarification: '组织追问',
+  generate_response: '生成答复',
+  generate_handoff: '生成转人工说明',
+  runtime_limit: '达到运行上限',
+  close_conversation: '结束会话',
+};
+
+export const TOOL_PROGRESS_LABELS: Record<string, string> = {
+  incident_query: '事件查询',
+  work_order_query: '工单查询',
+  permission_query: '权限查询',
+  knowledge_search: '知识库检索',
+};
+
+export const ACTION_PROGRESS_LABELS: Record<string, string> = {
+  SEARCH: '决定调用工具查询',
+  REPLY: '决定生成答复',
+  ASK_USER: '决定追问澄清',
+  TRANSFER_HUMAN: '决定转人工处理',
+  END_CONVERSATION: '决定结束会话',
+};
+
+function progressDetailLabel(
+  node: string,
+  detail: string | null | undefined,
+): string | null {
+  if (!detail) return null;
+  if (node === 'select_tool' || node === 'execute_tool')
+    return TOOL_PROGRESS_LABELS[detail] ?? detail;
+  if (node === 'decide_action') return ACTION_PROGRESS_LABELS[detail] ?? null;
+  return null;
+}
+
+/**
+ * Fold one streamed progress event into the visible step list.  A `started`
+ * event appends an active step; `completed`/`failed` resolve the matching
+ * active step.  Repeated loop nodes (decide/select/execute/review) produce
+ * one entry per round so the list honestly mirrors the run.
+ */
+export function reduceProgressEvent(
+  steps: readonly UiProgressStep[],
+  event: UiProgressEvent,
+): UiProgressStep[] {
+  const label = NODE_PROGRESS_LABELS[event.node] ?? event.node;
+  if (event.phase === 'started') {
+    const occurrence =
+      steps.filter((step) => step.node === event.node).length + 1;
+    return [
+      // Safety net: never leave two active steps visible at once.
+      ...steps.map((step) =>
+        step.status === 'active' ? { ...step, status: 'done' as const } : step,
+      ),
+      {
+        key: `${event.node}#${occurrence}`,
+        node: event.node,
+        label,
+        detail: null,
+        status: 'active',
+      },
+    ];
+  }
+  const next = [...steps];
+  for (let index = next.length - 1; index >= 0; index -= 1) {
+    if (next[index].node === event.node && next[index].status === 'active') {
+      next[index] = {
+        ...next[index],
+        status: event.phase === 'failed' ? 'failed' : 'done',
+        detail:
+          progressDetailLabel(event.node, event.detail) ?? next[index].detail,
+      };
+      return next;
+    }
+  }
+  return next;
+}
+
+export interface SendChatOptions {
+  signal?: AbortSignal;
+  onProgress?: (event: UiProgressEvent) => void;
+}
+
+function normalizeChatResponsePayload(payload: unknown): UiChatResponse {
   if (!isObject(payload)) {
     throw new UiApiError('OpsMind 返回的对话结果无法识别。', {
       code: 'INVALID_RESPONSE',
@@ -546,6 +638,141 @@ export async function sendChat(
     evidence: arrayValue(payload.evidence).map(normalizeEvidence),
     handoff: normalizeHandoff(payload.handoff),
   };
+}
+
+function chatHttpError(body: unknown, status: number): UiApiError {
+  const bodyRecord = isObject(body) ? body : {};
+  const errorRecord = isObject(bodyRecord.error) ? bodyRecord.error : {};
+  return new UiApiError(
+    stringValue(errorRecord.message) ?? `OpsMind 请求失败（${status}）。`,
+    {
+      code: stringValue(errorRecord.code) ?? `HTTP_${status}`,
+      requestId: nullableString(errorRecord.request_id),
+      runId: nullableString(errorRecord.run_id),
+      status,
+      endpoint: '/api/v1/chat',
+    },
+  );
+}
+
+function chatStreamError(body: unknown): UiApiError {
+  const bodyRecord = isObject(body) ? body : {};
+  const errorRecord = isObject(bodyRecord.error) ? bodyRecord.error : {};
+  return new UiApiError(
+    stringValue(errorRecord.message) ?? 'OpsMind 运行未能完成。',
+    {
+      code: stringValue(errorRecord.code) ?? 'INTERNAL_SERVER_ERROR',
+      requestId: nullableString(errorRecord.request_id),
+      runId: nullableString(errorRecord.run_id),
+      endpoint: '/api/v1/chat',
+    },
+  );
+}
+
+/** Parse the `text/event-stream` chat response into progress + final result. */
+async function readChatEventStream(
+  response: Response,
+  onProgress?: (event: UiProgressEvent) => void,
+): Promise<UiChatResponse> {
+  if (!response.body) {
+    throw new UiApiError('OpsMind 返回的对话结果无法识别。', {
+      code: 'INVALID_RESPONSE',
+      endpoint: '/api/v1/chat',
+    });
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let resultPayload: unknown = null;
+  let errorPayload: unknown = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary = buffer.indexOf('\n\n');
+    while (boundary >= 0) {
+      const rawEvent = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      boundary = buffer.indexOf('\n\n');
+      let event = 'message';
+      let data = '';
+      for (const line of rawEvent.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data += line.slice(5).trimStart();
+      }
+      if (!data) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        throw new UiApiError('OpsMind 返回的对话结果无法识别。', {
+          code: 'INVALID_RESPONSE',
+          endpoint: '/api/v1/chat',
+        });
+      }
+      if (event === 'progress') {
+        if (isObject(parsed) && typeof parsed.node === 'string') {
+          onProgress?.({
+            node: parsed.node,
+            phase: stringValue(parsed.phase) ?? 'started',
+            detail: nullableString(parsed.detail),
+          });
+        }
+      } else if (event === 'result') {
+        resultPayload = parsed;
+      } else if (event === 'error') {
+        errorPayload = parsed;
+      }
+    }
+  }
+  if (errorPayload !== null) throw chatStreamError(errorPayload);
+  if (resultPayload === null) {
+    throw new UiApiError('OpsMind 返回的对话结果无法识别。', {
+      code: 'INVALID_RESPONSE',
+      endpoint: '/api/v1/chat',
+    });
+  }
+  return normalizeChatResponsePayload(resultPayload);
+}
+
+export async function sendChat(
+  message: string,
+  threadId?: string,
+  options: SendChatOptions = {},
+): Promise<UiChatResponse> {
+  const body: { message: string; thread_id?: string } = { message };
+  if (threadId) body.thread_id = threadId;
+  let response: Response;
+  try {
+    response = await fetch('/api/v1/chat', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Accept: 'text/event-stream',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (error instanceof UiApiError) throw error;
+    throw new UiApiError('无法连接 OpsMind API，请确认服务已启动。', {
+      code: 'API_UNAVAILABLE',
+      endpoint: '/api/v1/chat',
+    });
+  }
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('text/event-stream')) {
+    // Tolerant fallback for a non-streaming deployment of the endpoint.
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) throw chatHttpError(payload, response.status);
+    return normalizeChatResponsePayload(payload);
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw chatHttpError(payload, response.status);
+  }
+  return readChatEventStream(response, options.onProgress);
 }
 
 export function normalizeRunDetail(

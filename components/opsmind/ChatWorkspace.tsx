@@ -49,11 +49,13 @@ import {
   getThreadDetail,
   isCurrentConversationView,
   listThreads,
+  reduceProgressEvent,
   selectLatestRunId,
   sendChat,
   UiApiError,
   type UiChatResponse,
   type UiConversationView,
+  type UiProgressStep,
   type UiRunDetail,
   type UiThreadSummary,
   type UiTurn,
@@ -664,7 +666,7 @@ function UserTurn({
   );
 }
 
-function PendingTurn() {
+function PendingTurn({ steps }: { steps: readonly UiProgressStep[] }) {
   return (
     <article
       className="opsmind-turn opsmind-turn--assistant opsmind-turn--pending"
@@ -678,12 +680,39 @@ function PendingTurn() {
           <strong>OpsMind</strong>
           <span>正在运行</span>
         </div>
-        <p className="opsmind-pending-copy">正在理解请求并检索可用信息…</p>
-        <div className="opsmind-pending-dots" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </div>
+        {steps.length === 0 ? (
+          <>
+            <p className="opsmind-pending-copy">正在理解请求并检索可用信息…</p>
+            <div className="opsmind-pending-dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </div>
+          </>
+        ) : (
+          <ol className="opsmind-progress-list">
+            {steps.map((step) => (
+              <li
+                key={step.key}
+                className={`opsmind-progress-item is-${step.status}`}
+              >
+                <span className="opsmind-progress-icon" aria-hidden="true">
+                  {step.status === 'active' ? (
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                  ) : step.status === 'failed' ? (
+                    <AlertCircle className="size-3.5" />
+                  ) : (
+                    <Check className="size-3.5" />
+                  )}
+                </span>
+                <span className="opsmind-progress-label">{step.label}</span>
+                {step.detail && (
+                  <span className="opsmind-progress-detail">{step.detail}</span>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
     </article>
   );
@@ -705,6 +734,7 @@ export function ChatWorkspace() {
   const [composer, setComposer] = useState('');
   const [sending, setSending] = useState(false);
   const [pendingTurnId, setPendingTurnId] = useState<string | null>(null);
+  const [progressSteps, setProgressSteps] = useState<UiProgressStep[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [runDetails, setRunDetails] = useState<Record<string, UiRunDetail>>({});
   const [runErrors, setRunErrors] = useState<
@@ -902,11 +932,18 @@ export function ChatWorkspace() {
       setComposer('');
       setSending(true);
       setPendingTurnId(turnId);
+      setProgressSteps([]);
       setThreadError(null);
       setRunLoadingId(null);
 
       try {
-        const response = await sendChat(message, requestThreadId ?? undefined);
+        const response = await sendChat(message, requestThreadId ?? undefined, {
+          onProgress: (event) => {
+            if (!isCurrentConversationView(view, currentConversationView()))
+              return;
+            setProgressSteps((current) => reduceProgressEvent(current, event));
+          },
+        });
         if (!isCurrentConversationView(view, currentConversationView())) return;
 
         const assistantTurn: WorkspaceTurn = {
@@ -950,7 +987,9 @@ export function ChatWorkspace() {
           return next;
         });
         setSelectedRunId(response.runId);
-        setInspectorOpen(true);
+        // Narrow viewports show the inspector as a blocking modal sheet;
+        // auto-open it only where it renders in-flow on desktop.
+        if (isDesktopInspectorViewport) setInspectorOpen(true);
         void loadRun(response.runId, responseView);
         setThreads((current) => {
           const existing = current.find(
@@ -997,7 +1036,7 @@ export function ChatWorkspace() {
           ]);
           if (failedRunId) {
             setSelectedRunId(failedRunId);
-            setInspectorOpen(true);
+            if (isDesktopInspectorViewport) setInspectorOpen(true);
             void loadRun(failedRunId, view).then((detail) => {
               if (
                 !detail?.threadId ||
@@ -1028,6 +1067,7 @@ export function ChatWorkspace() {
           activeSendGenerationRef.current = null;
           setSending(false);
           setPendingTurnId(null);
+          setProgressSteps([]);
           inputRef.current?.focus();
         }
       }
@@ -1036,6 +1076,7 @@ export function ChatWorkspace() {
       activateThread,
       advanceConversationGeneration,
       currentConversationView,
+      isDesktopInspectorViewport,
       loadRun,
       loadThreads,
       sending,
@@ -1219,7 +1260,9 @@ export function ChatWorkspace() {
                         )}
                       </div>
                     ))}
-                    {sending && pendingTurnId && <PendingTurn />}
+                    {sending && pendingTurnId && (
+                      <PendingTurn steps={progressSteps} />
+                    )}
                   </div>
                 )}
               </div>

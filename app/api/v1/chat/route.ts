@@ -1,4 +1,5 @@
 import {
+  errorInfo,
   errorResponse,
   newRequestId,
   newRunId,
@@ -13,6 +14,10 @@ import { noStore } from '../_response';
 
 export const runtime = 'edge';
 
+function wantsEventStream(request: Request): boolean {
+  return (request.headers.get('accept') ?? '').includes('text/event-stream');
+}
+
 export async function POST(request: Request): Promise<Response> {
   const requestId = newRequestId();
   try {
@@ -24,15 +29,58 @@ export async function POST(request: Request): Promise<Response> {
     const configuration = repositories.config
       ? await repositories.config.getActiveSnapshot(owner.userId)
       : undefined;
-    const result = await executeChat(
-      buildSiteRuntime(environment, repositories, configuration),
-      owner,
-      input,
-      requestId,
-      newRunId(),
-      threadId,
-    );
-    return noStore(successResponse(result, requestId));
+    const runId = newRunId();
+    if (!wantsEventStream(request)) {
+      const result = await executeChat(
+        buildSiteRuntime(environment, repositories, configuration),
+        owner,
+        input,
+        requestId,
+        runId,
+        threadId,
+      );
+      return noStore(successResponse(result, requestId));
+    }
+    // Stream node-level progress as Server-Sent Events so the chat UI can show
+    // which step the run is on while the model works.  The final `result`
+    // event carries the exact payload of the non-streaming response; an
+    // `error` event carries the normalized error body.
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (event: string, data: unknown) => {
+          controller.enqueue(
+            encoder.encode(
+              `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+            ),
+          );
+        };
+        try {
+          const result = await executeChat(
+            buildSiteRuntime(environment, repositories, configuration),
+            owner,
+            input,
+            requestId,
+            runId,
+            threadId,
+            { onProgress: (event) => send('progress', event) },
+          );
+          send('result', result);
+        } catch (error) {
+          send('error', errorInfo(error, requestId).body);
+        } finally {
+          controller.close();
+        }
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-request-id': requestId,
+      },
+    });
   } catch (error) {
     return noStore(errorResponse(error, requestId));
   }

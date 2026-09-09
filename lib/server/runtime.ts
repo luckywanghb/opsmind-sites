@@ -6,7 +6,7 @@ import {
   readStructuredReliabilityRecords,
   type StructuredNodeInvocationRecord,
 } from '@/lib/agent/model';
-import { runAgentWithTrace } from '@/lib/agent/graph';
+import { runAgentWithTrace, type AgentProgressEvent } from '@/lib/agent/graph';
 import { safeFailureSteps as projectSafeFailureSteps } from '@/lib/agent/errors';
 import { ToolRegistry } from '@/lib/agent/tools';
 import { defaultToolRegistrations } from '@/lib/agent/tools';
@@ -60,6 +60,11 @@ export interface SiteRepositories {
   runs: RunRepository;
   config?: ConfigRepository;
   feedback?: FeedbackRepository;
+}
+
+export interface ExecuteChatHooks {
+  /** Live node-level progress while the agent graph runs. */
+  onProgress?: (event: AgentProgressEvent) => void;
 }
 
 export interface RuntimeBuildOptions {
@@ -377,7 +382,7 @@ function mapPersistenceError(error: unknown, runId: string | null): Error {
   return result;
 }
 
-export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, input: ChatInput, requestId: string, runId: string, threadId: string): Promise<Record<string, unknown>> {
+export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, input: ChatInput, requestId: string, runId: string, threadId: string, hooks: ExecuteChatHooks = {}): Promise<Record<string, unknown>> {
   const initialIdentity = effectiveIdentity(owner, input);
   let identity = initialIdentity.identity;
   let safeSourceContext = initialIdentity.safeSourceContext;
@@ -415,6 +420,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
     result = await runAgentWithTrace(state, runtime.gateway, runtime.toolRegistry, {
       prompts: runtime.configuration?.prompts,
       useConfiguredProfiles: Boolean(runtime.configuration),
+      onProgress: hooks.onProgress,
     });
   } catch (error) {
     const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error), runtimeMetadata: mergeReliabilityMetadata(run.runtimeMetadata, readStructuredReliabilityRecords(error)) };

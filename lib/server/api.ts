@@ -130,7 +130,7 @@ export function successResponse(body: unknown, requestId: string, status = 200):
   return jsonResponse(body, status, requestId);
 }
 
-export function errorResponse(error: unknown, requestId: string): Response {
+export function errorInfo(error: unknown, requestId: string): { status: number; body: JsonObject } {
   const candidate = error as { status?: unknown; code?: unknown; message?: unknown; runId?: unknown };
   const code = typeof candidate.code === 'string' ? candidate.code : 'INTERNAL_SERVER_ERROR';
   const inferredStatus = code === 'OWNER_AUTHENTICATION_REQUIRED'
@@ -149,7 +149,12 @@ export function errorResponse(error: unknown, requestId: string): Response {
   const status = typeof candidate.status === 'number' && candidate.status >= 400 && candidate.status <= 599 ? candidate.status : inferredStatus;
   const message = status >= 500 ? (code === 'MODEL_INVOCATION_FAILED' ? '模型服务暂不可用。' : code === 'MODEL_STRUCTURED_OUTPUT_INVALID' ? '模型返回格式无法验证。' : 'OpsMind 服务暂不可用。') : typeof candidate.message === 'string' ? candidate.message : '请求无法完成。';
   const runId = typeof candidate.runId === 'string' ? candidate.runId : null;
-  return jsonResponse({ error: { code, message, request_id: requestId, ...(runId ? { run_id: runId } : {}) } }, status, requestId);
+  return { status, body: { error: { code, message, request_id: requestId, ...(runId ? { run_id: runId } : {}) } } };
+}
+
+export function errorResponse(error: unknown, requestId: string): Response {
+  const { status, body } = errorInfo(error, requestId);
+  return jsonResponse(body, status, requestId);
 }
 
 export function notFoundResponse(requestId: string, code: 'RUN_NOT_FOUND' | 'CONVERSATION_NOT_FOUND'): Response {

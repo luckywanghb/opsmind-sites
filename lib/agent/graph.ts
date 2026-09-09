@@ -375,8 +375,23 @@ function reviewRoute(state: GraphState): string {
   return 'decide_action';
 }
 
+export type AgentProgressPhase = 'started' | 'completed' | 'failed';
+
+/**
+ * Coarse live progress signal for the chat UI.  `detail` carries the selected
+ * tool name for tool nodes and the chosen action for decide_action; it is
+ * never a free-form model string.
+ */
+export interface AgentProgressEvent {
+  node: string;
+  phase: AgentProgressPhase;
+  detail: string | null;
+}
+
 export interface AgentGraphOptions {
   prompts?: Partial<ConfigPromptMap>;
+  /** Receives node start/completion/failure signals while the graph runs. */
+  onProgress?: (event: AgentProgressEvent) => void;
   /** Keep the legacy CHEAP trace/profile behavior for unconfigured test runtimes. */
   useConfiguredProfiles?: boolean;
   /** Internal safe attempt records collected for run metadata. */
@@ -387,8 +402,34 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
   const registry = (suppliedRegistry ?? new ToolRegistry()).copy();
   const reliabilityRecords = options.reliabilityRecords ?? [];
 
+  const onProgress = options.onProgress;
+  const progressDetail = (node: string, update: GraphUpdate): string | null => {
+    const agent = update.agent;
+    if (!agent) return null;
+    if (node === 'select_tool' || node === 'execute_tool') return agent.tool.selectedTool;
+    if (node === 'decide_action') return agent.decision.action;
+    if (node === 'understand_request') return agent.understanding.primaryIntent;
+    return null;
+  };
+  const withProgress = (
+    node: string,
+    handler: (state: GraphState) => Promise<GraphUpdate>,
+  ): ((state: GraphState) => Promise<GraphUpdate>) =>
+    async (state: GraphState): Promise<GraphUpdate> => {
+      if (!onProgress) return handler(state);
+      onProgress({ node, phase: 'started', detail: null });
+      try {
+        const update = await handler(state);
+        onProgress({ node, phase: 'completed', detail: progressDetail(node, update) });
+        return update;
+      } catch (error) {
+        onProgress({ node, phase: 'failed', detail: null });
+        throw error;
+      }
+    };
+
   const graph = new StateGraph(AgentGraphState)
-    .addNode('understand_request', async (state: GraphState): Promise<GraphUpdate> => {
+    .addNode('understand_request', withProgress('understand_request', async (state: GraphState): Promise<GraphUpdate> => {
       try {
         const invocation = await invoke(gateway, 'REQUEST_UNDERSTANDING', profileForTask('REQUEST_UNDERSTANDING', options.useConfiguredProfiles), understandingMessages(state.agent, options.prompts), parseUnderstanding, 'understand_request', state.correctionBudget, reliabilityRecords);
         const output = invocation.value;
@@ -397,8 +438,8 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         annotateNodeFailure(error, state.trace, 'understand_request', 'REQUEST_UNDERSTANDING', options.useConfiguredProfiles);
         throw error;
       }
-    })
-    .addNode('decide_action', async (state: GraphState): Promise<GraphUpdate> => {
+    }))
+    .addNode('decide_action', withProgress('decide_action', async (state: GraphState): Promise<GraphUpdate> => {
       try {
         const invocation = await invoke(gateway, 'ACTION_DECISION', profileForTask('ACTION_DECISION', options.useConfiguredProfiles), decisionMessages(state.agent, registry, options.prompts), parseActionDecision, 'decide_action', state.correctionBudget, reliabilityRecords);
         const output = invocation.value;
@@ -411,8 +452,8 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         annotateNodeFailure(error, state.trace, 'decide_action', 'ACTION_DECISION', options.useConfiguredProfiles);
         throw error;
       }
-    })
-    .addNode('select_tool', async (state: GraphState): Promise<GraphUpdate> => {
+    }))
+    .addNode('select_tool', withProgress('select_tool', async (state: GraphState): Promise<GraphUpdate> => {
       try {
         const invocation = await invoke(gateway, 'TOOL_SELECTION', profileForTask('TOOL_SELECTION', options.useConfiguredProfiles), toolSelectionMessages(state.agent, registry, options.prompts), parseToolSelection, 'select_tool', state.correctionBudget, reliabilityRecords);
         const output = invocation.value;
@@ -443,8 +484,8 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
           trace: appendTrace(state.trace, { node: 'select_tool', task: 'TOOL_SELECTION', profile: 'CHEAP', status: 'blocked', summary: 'TOOL_SELECTION_REJECTED' }),
         };
       }
-    })
-    .addNode('execute_tool', async (state: GraphState): Promise<GraphUpdate> => {
+    }))
+    .addNode('execute_tool', withProgress('execute_tool', async (state: GraphState): Promise<GraphUpdate> => {
       const agent = state.agent;
       const selectedTool = agent.tool.selectedTool;
       if (!selectedTool) return { agent: setBlocked(agent, 'TOOL_NOT_SELECTED'), transientResult: { toolName: 'unselected_tool', status: 'failed', output: null, errorCode: 'TOOL_NOT_SELECTED', errorMessage: null } };
@@ -471,8 +512,8 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         executedSignatures: [...state.executedSignatures, signature],
         trace: traceHarness(state.trace, 'execute_tool', 'TOOL_SELECTION', blocked ? 'blocked' : result.errorCode ? 'failed' : 'completed', result.errorCode ?? `${selectedTool}: ${result.output?.result_status ?? 'failed'}`),
       };
-    })
-    .addNode('review_tool_result', async (state: GraphState): Promise<GraphUpdate> => {
+    }))
+    .addNode('review_tool_result', withProgress('review_tool_result', async (state: GraphState): Promise<GraphUpdate> => {
       const transient = state.transientResult;
       if (!transient) throw new Error('missing transient tool result');
       try {
@@ -492,8 +533,8 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         annotateNodeFailure(error, state.trace, 'review_tool_result', 'TOOL_RESULT_REVIEW', options.useConfiguredProfiles);
         throw error;
       }
-    })
-    .addNode('generate_clarification', async (state: GraphState): Promise<GraphUpdate> => {
+    }))
+    .addNode('generate_clarification', withProgress('generate_clarification', async (state: GraphState): Promise<GraphUpdate> => {
       try {
         const invocation = await invoke(gateway, 'CLARIFICATION', profileForTask('CLARIFICATION', options.useConfiguredProfiles), groundedPlanMessages(state.agent, 'ASK_USER', registry, options.prompts), (value) => parseGroundedPlan(value, 'ASK_USER'), 'generate_clarification', state.correctionBudget, reliabilityRecords);
         const plan = invocation.value as GroundedResponsePlanOutput;
@@ -513,8 +554,8 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         annotateNodeFailure(failure, state.trace, 'generate_clarification', 'CLARIFICATION', options.useConfiguredProfiles);
         throw failure;
       }
-    })
-    .addNode('generate_response', async (state: GraphState): Promise<GraphUpdate> => {
+    }))
+    .addNode('generate_response', withProgress('generate_response', async (state: GraphState): Promise<GraphUpdate> => {
       try {
         const invocation = await invoke(gateway, 'RESPONSE_GENERATION', profileForTask('RESPONSE_GENERATION', options.useConfiguredProfiles), groundedPlanMessages(state.agent, 'REPLY', registry, options.prompts), (value) => parseGroundedPlan(value, 'REPLY'), 'generate_response', state.correctionBudget, reliabilityRecords);
         const plan = invocation.value as GroundedResponsePlanOutput;
@@ -534,8 +575,8 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         annotateNodeFailure(failure, state.trace, 'generate_response', 'RESPONSE_GENERATION', options.useConfiguredProfiles);
         throw failure;
       }
-    })
-    .addNode('generate_handoff', async (state: GraphState): Promise<GraphUpdate> => {
+    }))
+    .addNode('generate_handoff', withProgress('generate_handoff', async (state: GraphState): Promise<GraphUpdate> => {
       try {
         const invocation = await invoke(gateway, 'HANDOFF_GENERATION', profileForTask('HANDOFF_GENERATION', options.useConfiguredProfiles), groundedPlanMessages(state.agent, 'TRANSFER_HUMAN', registry, options.prompts), (value) => parseGroundedPlan(value, 'TRANSFER_HUMAN'), 'generate_handoff', state.correctionBudget, reliabilityRecords);
         const plan = invocation.value as GroundedResponsePlanOutput;
@@ -555,15 +596,15 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         annotateNodeFailure(failure, state.trace, 'generate_handoff', 'HANDOFF_GENERATION', options.useConfiguredProfiles);
         throw failure;
       }
-    })
-    .addNode('runtime_limit', async (state: GraphState): Promise<GraphUpdate> => {
+    }))
+    .addNode('runtime_limit', withProgress('runtime_limit', async (state: GraphState): Promise<GraphUpdate> => {
       const agent = setBlocked(state.agent, 'RUNTIME_LIMIT_REACHED');
       return { agent, trace: traceHarness(state.trace, 'runtime_limit', 'ACTION_DECISION', 'blocked', 'RUNTIME_LIMIT_REACHED') };
-    })
-    .addNode('close_conversation', async (state: GraphState): Promise<GraphUpdate> => ({
+    }))
+    .addNode('close_conversation', withProgress('close_conversation', async (state: GraphState): Promise<GraphUpdate> => ({
       agent: { ...withTask(state.agent, 'CLOSED'), response: { message: null, isFinal: true } },
       trace: traceHarness(state.trace, 'close_conversation', 'ACTION_DECISION', 'completed', 'conversation closed'),
-    }))
+    })))
     .addEdge(START, 'understand_request')
     .addEdge('understand_request', 'decide_action')
     .addConditionalEdges('decide_action', actionRoute, {
