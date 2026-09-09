@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpsMind responsive layout fixture (TEST ONLY)</title>
+    <link rel="stylesheet" href="http://localhost:3010/app/globals.css" />
+  </head>
+  <body data-test-fixture="responsive-layout-long-content">
+    <!--
+      TEST-ONLY fixture. It deliberately uses synthetic history and run-detail
+      rows to exercise the frozen OpsMind layout at heights where local D1 has
+      no real history. It never calls the production API and is served from a
+      separate local fixture server during browser verification.
+    -->
+    <div class="opsmind-provider group/sidebar-wrapper flex min-h-svh w-full" style="--sidebar-width:16rem;--sidebar-width-icon:3rem;--sidebar-width-mobile:18rem" data-test-fixture-root>
+      <div class="opsmind-sidebar group peer hidden text-sidebar-foreground md:block" data-slot="sidebar">
+        <div data-slot="sidebar-gap" class="relative w-(--sidebar-width) bg-transparent" style="width:16rem;flex:0 0 16rem;height:100%"></div>
+        <div data-slot="sidebar-container" class="fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex">
+          <div data-sidebar="sidebar" data-slot="sidebar-inner" class="bg-sidebar flex size-full flex-col">
+            <div class="opsmind-sidebar__header flex flex-col gap-2 p-2">
+              <div class="opsmind-brand">
+                <span class="opsmind-brand__mark" aria-hidden="true"><span></span><span></span><span></span></span>
+                <div><strong>OpsMind</strong><span>测试 fixture</span></div>
+              </div>
+              <button class="opsmind-new-button" type="button">新建对话</button>
+              <div class="opsmind-history-search"><input data-sidebar="input" aria-label="搜索历史会话" placeholder="搜索历史会话" /></div>
+            </div>
+            <hr />
+            <div class="opsmind-sidebar__content flex min-h-0 flex-1 flex-col gap-2 overflow-auto" data-test-history-owner>
+              <div class="opsmind-sidebar__label">最近会话 <span>84</span></div>
+              <div id="fixture-history" class="flex min-w-0 flex-col gap-1"></div>
+            </div>
+            <div class="opsmind-sidebar__footer flex flex-col gap-2 p-2"><div class="opsmind-readonly-note"><span class="opsmind-readonly-note__dot"></span><div><strong>测试 fixture</strong><span>仅合成长内容</span></div></div></div>
+          </div>
+        </div>
+      </div>
+
+      <main class="opsmind-shell bg-background relative flex w-full flex-1 flex-col" data-slot="sidebar-inset">
+        <div class="opsmind-main">
+          <header class="opsmind-topbar">
+            <div class="opsmind-topbar__title">
+              <button id="fixture-menu" type="button" class="opsmind-mobile-menu" aria-label="打开历史会话">☰</button>
+              <div><p class="opsmind-kicker">OPS MIND / TEST FIXTURE</p><h1>长内容响应式 fixture</h1></div>
+            </div>
+            <div class="opsmind-topbar__actions">
+              <nav class="opsmind-settings-nav" aria-label="设置入口">
+                <a class="opsmind-settings-link" href="/settings?tab=knowledge" aria-label="知识配置">知识配置</a>
+                <a class="opsmind-settings-link" href="/settings?tab=prompts" aria-label="Prompt 配置">Prompt 配置</a>
+                <a class="opsmind-settings-link" href="/settings?tab=models" aria-label="模型设置">模型设置</a>
+              </nav>
+              <button id="fixture-inspector-toggle" class="opsmind-inspector-toggle" type="button" aria-expanded="false" aria-label="运行详情">▣<span>运行详情</span></button>
+            </div>
+          </header>
+
+          <div class="opsmind-workspace">
+            <section class="opsmind-conversation-column" aria-label="对话内容">
+              <div class="opsmind-conversation" data-test-conversation-owner>
+                <div id="fixture-turns" class="opsmind-turn-list"></div>
+              </div>
+              <form class="opsmind-composer" id="fixture-composer">
+                <label for="opsmind-composer-input">输入运维问题</label>
+                <div class="opsmind-composer__box"><textarea id="opsmind-composer-input" rows="1" placeholder="描述问题、工单号或可观察到的现象…"></textarea><button class="opsmind-send-button" type="submit" aria-label="发送消息">↑</button></div>
+                <div class="opsmind-composer__meta" id="opsmind-composer-help"><span>TEST ONLY · Enter 发送</span><span>fixture</span></div>
+              </form>
+            </section>
+
+            <aside id="fixture-desktop-inspector" class="opsmind-inspector opsmind-inspector--desktop" data-test-desktop-inspector style="display:none">
+              <div class="opsmind-inspector__header"><div><p class="opsmind-inspector__kicker">RUN INSPECTOR · TEST</p><h2>运行详情</h2></div><button id="fixture-desktop-close" type="button" aria-label="关闭运行详情">×</button></div>
+              <div id="fixture-desktop-body" class="opsmind-inspector__body" data-test-detail-owner></div>
+            </aside>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div id="fixture-overlay" class="fixed inset-0 z-50" style="display:none;background:rgb(0 0 0 / 10%)" aria-hidden="true"></div>
+    <aside id="fixture-mobile-sidebar" data-mobile="true" class="opsmind-sidebar" style="display:none;position:fixed;inset:0 auto 0 0;z-index:51;width:min(18rem,85vw);height:100dvh;background:var(--sidebar)">
+      <div class="flex h-full w-full flex-col"><div class="opsmind-sidebar__header flex flex-col gap-2 p-2"><div class="opsmind-brand"><strong>OpsMind</strong><span>测试 fixture</span></div><button id="fixture-mobile-close" type="button">关闭历史会话</button></div><div class="opsmind-sidebar__content flex min-h-0 flex-1 flex-col gap-2 overflow-auto"><div class="opsmind-sidebar__label">最近会话 <span>84</span></div><div id="fixture-mobile-history"></div></div></div>
+    </aside>
+
+    <div id="fixture-sheet" data-slot="sheet-content" class="opsmind-inspector-sheet" style="display:none;position:fixed;inset:0 0 0 auto;z-index:50;width:min(94vw,420px);height:100dvh">
+      <aside class="opsmind-inspector opsmind-inspector--sheet"><div class="opsmind-inspector__header"><div><p class="opsmind-inspector__kicker">RUN INSPECTOR · TEST</p><h2>运行详情</h2></div><button id="fixture-sheet-close" type="button" aria-label="关闭运行详情">×</button></div><div id="fixture-sheet-body" class="opsmind-inspector__body" data-test-detail-owner></div></aside>
+    </div>
+
+    <script>
+      const history = document.querySelector('#fixture-history');
+      const mobileHistory = document.querySelector('#fixture-mobile-history');
+      const turns = document.querySelector('#fixture-turns');
+      const detailBodies = [document.querySelector('#fixture-desktop-body'), document.querySelector('#fixture-sheet-body')];
+
+      for (let index = 1; index <= 84; index += 1) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'opsmind-thread-button';
+        button.textContent = `合成历史会话 ${String(index).padStart(2, '0')} · 工单状态与设备同步排查`;
+        history.append(button);
+        const mobileButton = button.cloneNode(true);
+        mobileHistory.append(mobileButton);
+      }
+
+      for (let index = 1; index <= 46; index += 1) {
+        const group = document.createElement('div');
+        group.className = 'opsmind-turn-group';
+        group.innerHTML = `<article class="opsmind-turn opsmind-turn--user"><div class="opsmind-user-body"><p>合成用户问题 ${index}：请说明 WO-TEST-${String(index).padStart(4, '0')} 的当前状态、阻塞节点和下一步核查建议。</p><div class="opsmind-turn-meta opsmind-turn-meta--user"><span>你</span><span>10:${String(index % 60).padStart(2, '0')}</span></div></div></article><article class="opsmind-turn opsmind-turn--assistant"><div class="opsmind-assistant-avatar" aria-hidden="true">✦</div><div class="opsmind-assistant-body"><div class="opsmind-turn-meta"><strong>OpsMind</strong><span>已完成</span></div><p class="opsmind-assistant-content">这是仅用于滚动验证的合成回复 ${index}。它包含足够长的说明文字，用来确认对话内容滚动时不会把页面 body、输入框或其他列一起推出 viewport。</p><div class="opsmind-assistant-actions"><span class="opsmind-evidence-summary">2 条引用证据</span><button class="opsmind-inspect-link" type="button">查看运行详情</button></div></div></article>`;
+        turns.append(group);
+      }
+
+      for (const body of detailBodies) {
+        for (let index = 1; index <= 64; index += 1) {
+          const section = document.createElement('section');
+          section.className = 'opsmind-inspector__section';
+          section.innerHTML = `<div class="opsmind-inspector__section-heading"><div><p class="opsmind-inspector__kicker">EXECUTION</p><h3>执行节点 ${index}</h3></div><span class="opsmind-inspector__count">${index}</span></div><div class="opsmind-detail-note"><span>说明</span><p>合成长运行详情 ${index}：工具选择、结果复核与证据字段持续增加，用于验证详情 body 自己滚动且边缘不会带动整页。</p></div>`;
+          body.append(section);
+        }
+      }
+
+      const overlay = document.querySelector('#fixture-overlay');
+      const mobileSidebar = document.querySelector('#fixture-mobile-sidebar');
+      const sheet = document.querySelector('#fixture-sheet');
+      const desktopInspector = document.querySelector('#fixture-desktop-inspector');
+      const inspectorToggle = document.querySelector('#fixture-inspector-toggle');
+      let inspectorOpen = false;
+
+      function mobile() { return window.matchMedia('(max-width: 767px)').matches; }
+      function openOverlay() { overlay.style.display = 'block'; document.body.style.overflow = 'hidden'; }
+      function closeOverlay() { overlay.style.display = 'none'; document.body.style.overflow = ''; }
+      function syncInspector() {
+        if (!inspectorOpen) { desktopInspector.style.display = 'none'; sheet.style.display = 'none'; closeOverlay(); return; }
+        if (window.matchMedia('(min-width: 1280px)').matches) { desktopInspector.style.display = 'flex'; sheet.style.display = 'none'; closeOverlay(); }
+        else { desktopInspector.style.display = 'none'; sheet.style.display = 'flex'; openOverlay(); }
+        inspectorToggle.setAttribute('aria-expanded', String(inspectorOpen));
+      }
+      function closeInspector() { inspectorOpen = false; syncInspector(); }
+
+      document.querySelector('#fixture-menu').addEventListener('click', () => { mobileSidebar.style.display = 'flex'; openOverlay(); });
+      document.querySelector('#fixture-mobile-close').addEventListener('click', () => { mobileSidebar.style.display = 'none'; closeOverlay(); });
+      inspectorToggle.addEventListener('click', () => { inspectorOpen = !inspectorOpen; syncInspector(); });
+      document.querySelector('#fixture-desktop-close').addEventListener('click', closeInspector);
+      document.querySelector('#fixture-sheet-close').addEventListener('click', closeInspector);
+      overlay.addEventListener('click', () => { mobileSidebar.style.display = 'none'; closeInspector(); });
+      document.querySelector('#fixture-composer').addEventListener('submit', (event) => event.preventDefault());
+      window.addEventListener('resize', syncInspector);
+      window.addEventListener('keydown', (event) => { if (event.key === 'Escape') { mobileSidebar.style.display = 'none'; closeInspector(); } });
+    </script>
+  </body>
+</html>

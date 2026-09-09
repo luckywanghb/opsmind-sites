@@ -151,7 +151,7 @@ export function ConversationSidebar({
 
   return (
     <Sidebar
-      collapsible="none"
+      collapsible="offcanvas"
       className="opsmind-sidebar"
       aria-label="历史会话"
     >

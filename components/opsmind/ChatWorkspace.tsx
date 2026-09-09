@@ -10,7 +10,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Code2,
-  FlaskConical,
   FileText,
   LoaderCircle,
   PanelRight,
@@ -86,6 +85,12 @@ const SCENARIO_PAGE_SIZE = 3;
 const SCENARIO_ROTATION_DELAY_MS = 6500;
 const SCENARIO_FADE_OUT_MS = 220;
 const SCENARIO_FADE_IN_MS = 360;
+
+type ScenarioPrompt = {
+  id: string;
+  query: string;
+  category: string;
+};
 
 const responseStatusLabels: Record<string, string> = {
   decision_ready: '已完成决策',
@@ -231,9 +236,39 @@ function EmptyConversation({
     }
     return groups;
   }, []);
-  const scenarioPageCount = scenarioGroups.length;
-  const scenarioCases = scenarioGroups[scenarioPage] ?? scenarioGroups[0] ?? [];
+  const scenarioPromptGroups = useMemo(() => {
+    const catalogPrompts: ScenarioPrompt[] = scenarioGroups.flatMap((group) =>
+      group.flatMap((scenario) =>
+        scenario.examples.map((example, index) => ({
+          id: `${scenario.id}-${index}`,
+          query: example.query,
+          category: SCENARIO_CATEGORY_LABELS[scenario.category],
+        })),
+      ),
+    );
+    const prompts: ScenarioPrompt[] = [
+      ...seedPrompts.map((query, index) => ({
+        id: `seed-${index}`,
+        query,
+        category: '常用查询',
+      })),
+      ...catalogPrompts,
+    ];
+    const groups: ScenarioPrompt[][] = [];
+    for (let index = 0; index < prompts.length; index += SCENARIO_PAGE_SIZE) {
+      groups.push(prompts.slice(index, index + SCENARIO_PAGE_SIZE));
+    }
+    return groups;
+  }, [scenarioGroups]);
+  const scenarioPageCount = scenarioPromptGroups.length;
+  const scenarioExamples =
+    scenarioPromptGroups[scenarioPage] ?? scenarioPromptGroups[0] ?? [];
   const scenarioInteracting = scenarioHovered || scenarioFocused;
+  const scenarioAutoPlaying =
+    !scenarioPaused &&
+    !scenarioReducedMotion &&
+    !scenarioInteracting &&
+    scenarioPageCount > 1;
 
   const cancelScenarioTransition = useCallback(() => {
     if (scenarioTransitionRef.current !== null) {
@@ -396,6 +431,32 @@ function EmptyConversation({
     [cancelScenarioTransition, onPrompt],
   );
 
+  const handleScenarioKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement>) => {
+      if (event.target !== event.currentTarget) return;
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        changeScenarioPage(-1, true);
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        changeScenarioPage(1, true);
+      } else if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        cancelScenarioTransition();
+        setScenarioPage(event.key === 'Home' ? 0 : scenarioPageCount - 1);
+      } else if (event.key === ' ' || event.key === 'Spacebar') {
+        event.preventDefault();
+        toggleScenarioPaused();
+      }
+    },
+    [
+      cancelScenarioTransition,
+      changeScenarioPage,
+      scenarioPageCount,
+      toggleScenarioPaused,
+    ],
+  );
+
   return (
     <div className="opsmind-empty-conversation">
       <div className="opsmind-empty-conversation__mark" aria-hidden="true">
@@ -406,102 +467,88 @@ function EmptyConversation({
       <p className="opsmind-empty-conversation__description">
         描述现象、工单号或希望确认的状态。每次回复都会保留对应的运行详情与引用证据。
       </p>
-      <div className="opsmind-prompt-list" aria-label="示例问题">
-        {seedPrompts.map((prompt) => (
-          <button
-            type="button"
-            key={prompt}
-            onClick={() => handleScenarioPrompt(prompt)}
-          >
-            <span>{prompt}</span>
-            <ChevronRight className="size-4" aria-hidden="true" />
-          </button>
-        ))}
-      </div>
       <section
         ref={scenarioPickerRef}
-        className="opsmind-scenario-picker"
-        aria-label="具体场景示例"
+        className="opsmind-prompt-carousel"
+        aria-roledescription="示例轮播"
+        aria-label="示例问题轮播"
       >
-        <div className="opsmind-scenario-picker__header">
-          <div>
-            <p className="opsmind-scenario-kicker">具体场景示例</p>
-            <h3>从一条真实运维问题开始</h3>
-            <p>点击示例只会填入输入框，不会自动发送。</p>
-          </div>
-          <FlaskConical className="size-4" aria-hidden="true" />
-        </div>
-        <div className="opsmind-scenario-controls">
-          <span>
-            第 {scenarioPage + 1} / {scenarioPageCount} 组
-            {scenarioReducedMotion ? ' · 已按系统偏好静止' : ''}
-          </span>
-          <div>
-            <button
-              type="button"
-              className="opsmind-scenario-control"
-              onClick={() => changeScenarioPage(-1, true)}
-              aria-label="上一组场景"
-              disabled={scenarioPageCount <= 1 || scenarioAnimating}
-            >
-              <ChevronLeft className="size-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="opsmind-scenario-control opsmind-scenario-control--pause"
-              onClick={toggleScenarioPaused}
-              aria-pressed={scenarioPaused}
-              aria-label={scenarioPaused ? '继续自动轮换' : '暂停自动轮换'}
-              disabled={scenarioReducedMotion || scenarioPageCount <= 1}
-            >
-              {scenarioPaused ? (
-                <Play className="size-3.5" aria-hidden="true" />
-              ) : (
-                <Pause className="size-3.5" aria-hidden="true" />
-              )}
-              <span>{scenarioPaused ? '继续' : '暂停'}</span>
-            </button>
-            <button
-              type="button"
-              className="opsmind-scenario-control"
-              onClick={() => changeScenarioPage(1, true)}
-              aria-label="下一组场景"
-              disabled={scenarioPageCount <= 1 || scenarioAnimating}
-            >
-              <ChevronRight className="size-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
         <div
-          className={`opsmind-scenario-list opsmind-scenario-list--${scenarioPhase}`}
+          className="opsmind-prompt-carousel__keyboard-target"
+          role="toolbar"
+          tabIndex={0}
+          aria-label="示例问题轮播控制"
+          aria-keyshortcuts="ArrowLeft ArrowRight Home End Space"
+          onKeyDown={handleScenarioKeyDown}
         >
-          {scenarioCases.map((scenario) => (
-            <article className="opsmind-scenario-item" key={scenario.id}>
-              <div className="opsmind-scenario-item__title">
-                <div>
-                  <span className="opsmind-scenario-category">
-                    {SCENARIO_CATEGORY_LABELS[scenario.category]}
+          <div className="opsmind-prompt-carousel__header">
+            <div>
+              <p className="opsmind-prompt-carousel__kicker">示例问题</p>
+              <p>点击问题会填入输入框，不会自动发送。</p>
+            </div>
+            <span className="opsmind-prompt-carousel__count">
+              第 {scenarioPage + 1} / {scenarioPageCount} 组
+            </span>
+          </div>
+          <div className="opsmind-scenario-controls">
+            <span>{scenarioReducedMotion ? '系统偏好静止' : '自动轮换'}</span>
+            <div>
+              <button
+                type="button"
+                className="opsmind-scenario-control"
+                onClick={() => changeScenarioPage(-1, true)}
+                aria-label="上一组场景"
+                disabled={scenarioPageCount <= 1 || scenarioAnimating}
+              >
+                <ChevronLeft className="size-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="opsmind-scenario-control opsmind-scenario-control--pause"
+                onClick={toggleScenarioPaused}
+                aria-pressed={scenarioPaused}
+                aria-label={scenarioPaused ? '继续自动轮换' : '暂停自动轮换'}
+                disabled={scenarioReducedMotion || scenarioPageCount <= 1}
+              >
+                {scenarioPaused ? (
+                  <Play className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <Pause className="size-3.5" aria-hidden="true" />
+                )}
+                <span>{scenarioPaused ? '继续' : '暂停'}</span>
+              </button>
+              <button
+                type="button"
+                className="opsmind-scenario-control"
+                onClick={() => changeScenarioPage(1, true)}
+                aria-label="下一组场景"
+                disabled={scenarioPageCount <= 1 || scenarioAnimating}
+              >
+                <ChevronRight className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <div
+            className={`opsmind-prompt-list opsmind-scenario-list opsmind-scenario-list--${scenarioPhase}`}
+            aria-live={scenarioAutoPlaying ? 'off' : 'polite'}
+            aria-atomic="true"
+          >
+            {scenarioExamples.map((example) => (
+              <button
+                type="button"
+                key={example.id}
+                onClick={() => handleScenarioPrompt(example.query)}
+              >
+                <span className="opsmind-prompt-list__content">
+                  <span className="opsmind-prompt-list__category">
+                    {example.category}
                   </span>
-                  <strong>{scenario.title}</strong>
-                </div>
-              </div>
-              <p>{scenario.description}</p>
-              <div className="opsmind-scenario-item__queries">
-                {scenario.examples.map((example, index) => (
-                  <button
-                    type="button"
-                    key={`${scenario.id}-${index}`}
-                    onClick={() => handleScenarioPrompt(example.query)}
-                  >
-                    <span>
-                      {index + 1}. {example.query}
-                    </span>
-                    <ChevronRight className="size-3.5" aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-            </article>
-          ))}
+                  <span>{example.query}</span>
+                </span>
+                <ChevronRight className="size-4" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
         </div>
       </section>
     </div>
@@ -1037,7 +1084,7 @@ export function ChatWorkspace() {
   );
 
   return (
-    <SidebarProvider defaultOpen>
+    <SidebarProvider defaultOpen className="opsmind-provider">
       <ConversationSidebar
         threads={threads}
         activeThreadId={activeThreadId}
@@ -1099,6 +1146,7 @@ export function ChatWorkspace() {
                 size="sm"
                 className="opsmind-inspector-toggle"
                 onClick={() => setInspectorOpen((open) => !open)}
+                aria-label={inspectorOpen ? '关闭运行详情' : '打开运行详情'}
                 aria-expanded={inspectorOpen}
               >
                 {inspectorOpen ? (

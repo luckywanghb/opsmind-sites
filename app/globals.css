@@ -114,15 +114,36 @@ summary:focus-visible {
 /* App frame */
 
 .opsmind-shell {
-  min-height: 100svh;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
   background: var(--background);
+}
+
+.opsmind-provider {
+  height: 100svh;
+  max-height: 100svh;
+  min-height: 0;
+  overflow: hidden;
+  overflow-x: hidden;
+}
+
+@supports (height: 100dvh) {
+  .opsmind-provider {
+    height: 100dvh;
+    max-height: 100dvh;
+  }
 }
 
 .opsmind-main {
   display: flex;
+  height: 100%;
+  max-height: 100%;
   min-width: 0;
-  min-height: 100svh;
+  min-height: 0;
   flex-direction: column;
+  overflow: hidden;
   background: var(--background);
 }
 
@@ -143,6 +164,10 @@ summary:focus-visible {
   min-width: 0;
   align-items: center;
   gap: 0.75rem;
+}
+
+.opsmind-topbar__title > div {
+  min-width: 0;
 }
 
 .opsmind-topbar__title h1 {
@@ -228,6 +253,7 @@ summary:focus-visible {
 
 .opsmind-workspace {
   display: flex;
+  overflow: hidden;
   min-height: 0;
   flex: 1;
 }
@@ -238,6 +264,7 @@ summary:focus-visible {
   min-height: 0;
   flex: 1;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .opsmind-conversation {
@@ -252,11 +279,17 @@ summary:focus-visible {
 /* Sidebar */
 
 .opsmind-sidebar {
+  min-height: 0;
   border-color: var(--sidebar-border);
   background: var(--sidebar);
 }
 
+.opsmind-sidebar [data-slot='sidebar-inner'] {
+  min-height: 0;
+}
+
 .opsmind-sidebar__header {
+  flex: 0 0 auto;
   gap: 1.2rem;
   padding: 1.25rem 1rem 1.05rem;
 }
@@ -380,6 +413,9 @@ summary:focus-visible {
 }
 
 .opsmind-sidebar__content {
+  min-height: 0;
+  overscroll-behavior: contain;
+  overflow-y: auto;
   scrollbar-color: #c3cfdd transparent;
   scrollbar-width: thin;
 }
@@ -498,6 +534,7 @@ summary:focus-visible {
 }
 
 .opsmind-sidebar__footer {
+  flex: 0 0 auto;
   padding: 0.9rem 1rem 1rem;
 }
 
@@ -597,7 +634,7 @@ summary:focus-visible {
 
 .opsmind-empty-conversation {
   width: min(42rem, calc(100% - 2rem));
-  margin: clamp(3.5rem, 12vh, 8rem) auto 3rem;
+  margin: clamp(1.5rem, 8vh, 5rem) auto 2.25rem;
   text-align: center;
   animation: opsmind-rise 360ms ease-out both;
 }
@@ -880,6 +917,79 @@ summary:focus-visible {
   color: #9cadbd;
 }
 
+.opsmind-prompt-carousel {
+  width: min(37rem, 100%);
+  margin: 2rem auto 0;
+  text-align: left;
+}
+
+.opsmind-prompt-carousel__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.opsmind-prompt-carousel__kicker {
+  margin: 0;
+  color: #5f7fa7;
+  font-size: 0.75rem;
+  font-weight: 680;
+  letter-spacing: 0.03em;
+}
+
+.opsmind-prompt-carousel__header p:last-child {
+  margin: 0.3rem 0 0;
+  color: #8a98a9;
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.opsmind-prompt-carousel__count {
+  flex: 0 0 auto;
+  padding-top: 0.1rem;
+  color: #8292a3;
+  font-size: 0.66rem;
+  white-space: nowrap;
+}
+
+.opsmind-prompt-carousel__keyboard-target {
+  min-width: 0;
+}
+
+.opsmind-prompt-carousel__keyboard-target:focus-visible {
+  border-radius: 0.55rem;
+  outline-offset: 0.35rem;
+}
+
+.opsmind-prompt-carousel .opsmind-scenario-controls {
+  margin-top: 0.8rem;
+}
+
+.opsmind-prompt-carousel .opsmind-prompt-list {
+  margin-top: 0.72rem;
+}
+
+.opsmind-prompt-list__content {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.55rem;
+}
+
+.opsmind-prompt-list__category {
+  flex: 0 0 auto;
+  color: #8095b0;
+  font-size: 0.62rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.opsmind-prompt-list__content > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .opsmind-turn-list {
   width: min(52rem, calc(100% - 2rem));
   margin: 0 auto;
@@ -1132,6 +1242,7 @@ summary:focus-visible {
 
 .opsmind-composer {
   width: min(52rem, calc(100% - 2rem));
+  flex: 0 0 auto;
   margin: 0 auto;
   padding: 0.75rem 0 1rem;
 }
@@ -1216,14 +1327,18 @@ summary:focus-visible {
   display: flex;
   width: min(22rem, 30vw);
   min-width: 19rem;
+  height: 100%;
+  max-height: 100%;
   min-height: 0;
   flex-direction: column;
+  overflow: hidden;
   border-left: 1px solid var(--border);
   background: #f2f5f9;
 }
 
 .opsmind-inspector__header {
   display: flex;
+  flex: 0 0 auto;
   min-height: 4.25rem;
   align-items: center;
   justify-content: space-between;
@@ -1244,6 +1359,8 @@ summary:focus-visible {
   min-height: 0;
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   scrollbar-color: #cbd6e3 transparent;
   scrollbar-width: thin;
 }
@@ -1770,9 +1887,17 @@ summary:focus-visible {
 
 .opsmind-inspector--sheet {
   width: 100%;
+  height: 100%;
+  max-height: 100%;
   min-width: 0;
   border-left: 0;
+  overflow: hidden;
   background: #f2f5f9;
+}
+
+.opsmind-inspector-sheet {
+  gap: 0;
+  overflow: hidden;
 }
 
 .opsmind-inspector--sheet .opsmind-inspector__header {
@@ -1840,6 +1965,30 @@ summary:focus-visible {
   }
 }
 
+@media (min-width: 768px) and (max-width: 1023px) {
+  .opsmind-topbar {
+    gap: 0.5rem;
+    padding-right: 0.85rem;
+    padding-left: 0.85rem;
+  }
+
+  .opsmind-topbar__actions {
+    gap: 0.25rem;
+  }
+
+  .opsmind-mode-label,
+  .opsmind-settings-link span,
+  .opsmind-inspector-toggle span {
+    display: none;
+  }
+
+  .opsmind-settings-link,
+  .opsmind-inspector-toggle {
+    padding-right: 0.5rem;
+    padding-left: 0.5rem;
+  }
+}
+
 @media (min-width: 1280px) {
   .opsmind-inspector-sheet {
     display: none;
@@ -1847,10 +1996,6 @@ summary:focus-visible {
 }
 
 @media (max-width: 767px) {
-  body {
-    overflow-x: hidden;
-  }
-
   .opsmind-topbar {
     min-height: 3.8rem;
     padding: 0.65rem 0.85rem;
@@ -1891,7 +2036,8 @@ summary:focus-visible {
   }
 
   .opsmind-empty-conversation {
-    margin-top: 3rem;
+    width: calc(100% - 1.2rem);
+    margin-top: 1.7rem;
   }
 
   .opsmind-empty-conversation__description {
@@ -1925,6 +2071,24 @@ summary:focus-visible {
 
   .opsmind-composer__meta {
     font-size: 0.56rem;
+  }
+
+  .opsmind-prompt-carousel__header {
+    gap: 0.5rem;
+  }
+
+  .opsmind-prompt-carousel__count {
+    font-size: 0.6rem;
+  }
+
+  .opsmind-prompt-list__content {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+
+  .opsmind-prompt-list__category {
+    font-size: 0.58rem;
   }
 }
 
@@ -2056,6 +2220,8 @@ summary:focus-visible {
 
 .settings-layout {
   display: grid;
+  width: 100%;
+  min-width: 0;
   max-width: 92rem;
   margin: 0 auto;
   grid-template-columns: 15.7rem minmax(0, 1fr);
@@ -2063,6 +2229,7 @@ summary:focus-visible {
 
 .settings-nav {
   display: flex;
+  min-width: 0;
   min-height: calc(100svh - 4.7rem);
   flex-direction: column;
   border-right: 1px solid #e0e7ef;
@@ -3678,6 +3845,7 @@ summary:focus-visible {
   }
 
   .settings-nav {
+    width: 100%;
     min-height: 0;
     border-right: 0;
     border-bottom: 1px solid #dfe7ef;
@@ -3690,6 +3858,8 @@ summary:focus-visible {
 
   .settings-nav__items {
     display: flex;
+    min-width: 0;
+    max-width: 100%;
     overflow-x: auto;
     gap: 0.32rem;
     padding-bottom: 0.16rem;
