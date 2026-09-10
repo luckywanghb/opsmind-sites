@@ -433,7 +433,16 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
     });
   } catch (error) {
     const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error), runtimeMetadata: mergeReliabilityMetadata(run.runtimeMetadata, readStructuredReliabilityRecords(error)) };
-    try { await runtime.repositories.runs.finalizeFailed({ run: failed }); } catch (persistenceError) { throw mapPersistenceError(persistenceError, runId); }
+    try {
+      await runtime.repositories.runs.finalizeFailed({ run: failed });
+    } catch (persistenceError) {
+      // The FAILED terminal write failed as well.  Release the conversation
+      // claim on a best-effort basis before surfacing the persistence error,
+      // so the thread is not wedged behind a stale activeRunId and the owner
+      // can keep asking questions.
+      try { await runtime.repositories.conversations.failRun(lease); } catch { /* preserve the terminal persistence error */ }
+      throw mapPersistenceError(persistenceError, runId);
+    }
     try { await runtime.repositories.conversations.failRun(lease); } catch (persistenceError) { throw mapPersistenceError(persistenceError, runId); }
     const mapped = new Error(errorCode(error));
     Object.assign(mapped, { status: errorCode(error).startsWith('MODEL_') ? 502 : 500, code: errorCode(error), runId });

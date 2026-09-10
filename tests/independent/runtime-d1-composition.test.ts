@@ -127,7 +127,7 @@ function chatInput(
     user_id: 'spoofed-client',
   },
 ): ChatInput {
-  return { message, threadId, sourceContext };
+  return { message, threadId, runId: null, sourceContext };
 }
 
 function understanding(
@@ -904,7 +904,10 @@ void test('a later structured model failure preserves prior safe trace and recor
         executeChat(
           runtime,
           OWNER_A,
-          chatInput('查询工单'),
+          // The message must carry the queried identifier: the contextual
+          // tool-argument guard rejects a work_order_id that never appears in
+          // the current query (TOOL_SELECTION_REJECTED -> handoff path).
+          chatInput('WO20260001现在是什么状态？'),
           'request-later-structured-failure',
           'run-later-structured-failure',
           'thread-later-structured-failure',
@@ -1018,13 +1021,22 @@ void test('run terminal failure rolls back terminal parent/children and releases
       BEGIN SELECT RAISE(ABORT, 'independent run terminal failure'); END
     `)
       .run();
-    const { runtime } = runtimeFor(db, workOrderResponses());
+    const responses = workOrderResponses();
+    // Drive the run into a structured-output failure at generate_response
+    // (one bounded correction, then a second invalid result), so the injected
+    // run_steps trigger aborts the FAILED terminal write itself.  The
+    // conversation claim release must survive that terminal-write failure.
+    responses[5] = {};
+    responses[6] = {};
+    const { runtime } = runtimeFor(db, responses);
     await assert.rejects(
       () =>
         executeChat(
           runtime,
           OWNER_A,
-          chatInput('查询工单'),
+          // The message must carry the queried identifier; otherwise the
+          // contextual tool-argument guard reroutes to the handoff path.
+          chatInput('WO20260001现在是什么状态？'),
           'request-run-terminal-failure',
           'run-terminal-failure',
           'thread-run-terminal-failure',
@@ -1067,7 +1079,9 @@ void test('conversation terminal failure rolls back assistant/checkpoint while p
         executeChat(
           runtime,
           OWNER_A,
-          chatInput('查询工单'),
+          // The message must carry the queried identifier; otherwise the
+          // contextual tool-argument guard reroutes to the handoff path.
+          chatInput('WO20260001现在是什么状态？'),
           'request-conversation-terminal-failure',
           'run-conversation-terminal-failure',
           'thread-conversation-terminal-failure',
@@ -1104,11 +1118,15 @@ void test('same-thread competing runtime requests yield one success, one conflic
   await withD1(async (db) => {
     const first = runtimeFor(db, workOrderResponses());
     const second = runtimeFor(db, workOrderResponses());
+    // Both messages must carry the queried identifier; otherwise the
+    // contextual tool-argument guard reroutes both runs to the handoff path
+    // and neither reaches a successful terminal state.
+    const racingMessage = 'WO20260001现在是什么状态？';
     const outcomes = await Promise.allSettled([
       executeChat(
         first.runtime,
         OWNER_A,
-        chatInput('查询工单'),
+        chatInput(racingMessage),
         'request-race-a',
         'run-race-a',
         'thread-race-runtime',
@@ -1116,7 +1134,7 @@ void test('same-thread competing runtime requests yield one success, one conflic
       executeChat(
         second.runtime,
         OWNER_A,
-        chatInput('查询工单'),
+        chatInput(racingMessage),
         'request-race-b',
         'run-race-b',
         'thread-race-runtime',
