@@ -13,6 +13,16 @@
  *   honest setup error, never a silent skip.
  * - live: DeepSeekProvider; requires DEEPSEEK_API_KEY. A missing key is an
  *   honest error (NO SILENT FALLBACK): the runner never falls back to mock.
+ *
+ * Configuration injection (MVP1.2b M12B-01): RunnerOptions.configuration
+ * accepts a published ConfigSnapshot. When present, runtimeFor mirrors
+ * buildSiteRuntime semantics (lib/server/runtime.ts): the snapshot is
+ * attached to the runtime (so prompts and the recorded config identity take
+ * effect), the ToolRegistry is built from configuration.knowledgeDocuments,
+ * and each route's model name is taken from configuration.routes as an
+ * identity label only -- the provider stays the recording wrapper (mock in
+ * selftest, DeepSeek in live). Omitting it keeps the exact 1.2a builtin
+ * behavior.
  */
 
 import {
@@ -27,6 +37,7 @@ import {
 import type { D1Database } from '@cloudflare/workers-types';
 import { ToolRegistry, defaultToolRegistrations } from '../agent/tools';
 import type { JsonObject, ModelTask, OwnerIdentity, RunRecord } from '../agent/types';
+import type { ConfigSnapshot } from '../config/contracts';
 import { D1ConversationRepository } from '../server/persistence/conversations';
 import { D1RunRepository } from '../server/persistence/runs';
 import { executeChat, type SiteEnvironment, type SiteRuntime } from '../server/runtime';
@@ -250,6 +261,12 @@ export interface RunnerOptions {
   owner?: OwnerIdentity;
   /** Distinguishes runner artifacts in shared databases/logs. */
   idPrefix?: string;
+  /**
+   * Injected configuration snapshot (M12B-01). When omitted the runner keeps
+   * the 1.2a builtin behavior exactly. Callers must pass an already
+   * canonicalized snapshot (see canonicalSnapshot in lib/server/config).
+   */
+  configuration?: ConfigSnapshot;
 }
 
 const DEFAULT_OWNER: OwnerIdentity = {
@@ -519,18 +536,28 @@ export async function runRegressionSuite(options: RunnerOptions): Promise<SuiteR
         return new RecordingModelProvider(inner);
       };
       const runtimeFor = (recording: RecordingModelProvider): SiteRuntime => {
+        const configuration = options.configuration;
         const routes = defaultRoutes(mode === 'selftest' ? 'eval-selftest-model' : undefined);
         for (const profile of ['CHEAP', 'STRONG', 'FALLBACK'] as const) {
-          routes[profile] = { provider: recording.name, model: routes[profile].model };
+          // The provider always stays the recording wrapper (mock in
+          // selftest, DeepSeek in live); an injected configuration only
+          // relabels the model identity, never the actual call chain.
+          routes[profile] = {
+            provider: recording.name,
+            model: configuration ? configuration.routes[profile].model : routes[profile].model,
+          };
         }
         return {
           gateway: new ModelGateway({ routes, providers: { [recording.name]: recording } }),
-          toolRegistry: new ToolRegistry(defaultToolRegistrations()),
+          toolRegistry: configuration
+            ? new ToolRegistry(defaultToolRegistrations({ knowledgeDocuments: configuration.knowledgeDocuments }))
+            : new ToolRegistry(defaultToolRegistrations()),
           repositories: {
             conversations: new D1ConversationRepository(db),
             runs: new D1RunRepository(db),
           },
           environment: options.environment ?? { OPSMIND_APP_VERSION: 'opsmind-regression-runner' },
+          ...(configuration ? { configuration } : {}),
         };
       };
       results.push(await runCase(testCase, runtimeFor, providerFor, { owner, idPrefix }));

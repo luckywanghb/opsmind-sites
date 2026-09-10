@@ -10,6 +10,12 @@
  *   DEEPSEEK_API_KEY=... node --import tsx scripts/regression/run.ts \
  *     --suite evals/regression-v1.json --mode live --out docs/regression/live
  *
+ * Optional `--config <snapshot.json>` (MVP1.2b M12B-01) injects a published
+ * configuration snapshot (e.g. saved from GET /api/v1/config/versions/{id}).
+ * The file is validated with the shared canonicalSnapshot validator; invalid
+ * files are rejected with an actionable setup error (exit code 2). Without
+ * --config the runner keeps the builtin 1.2a behavior.
+ *
  * Writes result.jsonl + report.md into --out. Exit codes: 0 = run completed
  * (case outcomes are data, not process failures); 2 = setup error (bad suite,
  * missing script, missing DEEPSEEK_API_KEY in live mode). Live mode never
@@ -25,6 +31,8 @@ import {
   validateSelftestScript,
 } from '../../lib/eval/runner';
 import { renderJsonl, renderMarkdown } from '../../lib/eval/report';
+import type { ConfigSnapshot } from '../../lib/config/contracts';
+import { canonicalSnapshot } from '../../lib/server/config';
 import type { SiteEnvironment } from '../../lib/server/runtime';
 
 interface CliArgs {
@@ -32,6 +40,7 @@ interface CliArgs {
   mode: 'selftest' | 'live';
   script: string | null;
   out: string;
+  config: string | null;
 }
 
 function parseArgs(argv: string[]): CliArgs {
@@ -53,6 +62,7 @@ function parseArgs(argv: string[]): CliArgs {
     mode,
     script: args.script ?? null,
     out: args.out ?? path.join('docs', 'regression', 'latest'),
+    config: args.config ?? null,
   };
 }
 
@@ -87,6 +97,18 @@ async function main(): Promise<number> {
     }
   }
 
+  let configuration: ConfigSnapshot | undefined;
+  if (args.config) {
+    try {
+      configuration = canonicalSnapshot(JSON.parse(await readFile(args.config, 'utf8')));
+    } catch (error) {
+      console.error(
+        `setup error: invalid configuration snapshot at ${args.config}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 2;
+    }
+  }
+
   const environment: SiteEnvironment = { ...process.env, OPSMIND_APP_VERSION: 'opsmind-regression-cli' };
   if (args.mode === 'live' && !(typeof environment.DEEPSEEK_API_KEY === 'string' && environment.DEEPSEEK_API_KEY.trim())) {
     console.error('setup error: live mode requires DEEPSEEK_API_KEY; refusing to fall back to mock (NO SILENT FALLBACK)');
@@ -99,6 +121,7 @@ async function main(): Promise<number> {
     script,
     environment,
     idPrefix: `eval-${args.mode}`,
+    configuration,
   });
 
   await mkdir(args.out, { recursive: true });

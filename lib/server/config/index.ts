@@ -24,3 +24,4 @@ export {
   contentFromSnapshot,
   draftFromSnapshot,
 } from './defaults';
+export { canonicalSnapshot } from './validation';
