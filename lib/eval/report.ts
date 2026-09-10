@@ -9,8 +9,20 @@
 import type { ModelUsage } from '../agent/model';
 import type { CaseRunResult, SuiteRunResult } from './runner';
 
+function hasCompleteUsage(usage: ModelUsage | null): usage is { inputTokens: number; outputTokens: number; totalTokens: number } {
+  return (
+    usage !== null &&
+    typeof usage.inputTokens === 'number' &&
+    Number.isFinite(usage.inputTokens) &&
+    typeof usage.outputTokens === 'number' &&
+    Number.isFinite(usage.outputTokens) &&
+    typeof usage.totalTokens === 'number' &&
+    Number.isFinite(usage.totalTokens)
+  );
+}
+
 function usageOrNull(usage: ModelUsage | null): Record<string, unknown> {
-  if (!usage) return { input_tokens: null, output_tokens: null, total_tokens: null, available: false };
+  if (!hasCompleteUsage(usage)) return { input_tokens: null, output_tokens: null, total_tokens: null, available: false };
   return {
     input_tokens: usage.inputTokens,
     output_tokens: usage.outputTokens,
@@ -86,11 +98,8 @@ function percent(part: number, whole: number): string {
 }
 
 function formatUsage(usage: ModelUsage | null): string {
-  if (!usage) return '未知（provider 未返回 usage）';
-  const input = usage.inputTokens ?? 0;
-  const output = usage.outputTokens ?? 0;
-  const total = usage.totalTokens ?? input + output;
-  return `输入 ${input} / 输出 ${output} / 合计 ${total} tokens`;
+  if (!hasCompleteUsage(usage)) return '未知（provider 未返回完整 usage）';
+  return `输入 ${usage.inputTokens} / 输出 ${usage.outputTokens} / 合计 ${usage.totalTokens} tokens`;
 }
 
 export function renderMarkdown(result: SuiteRunResult): string {
@@ -110,19 +119,36 @@ export function renderMarkdown(result: SuiteRunResult): string {
   );
   const totalTurns = result.cases.reduce((sum, item) => sum + item.turns.length, 0);
   const clarificationTurns = result.cases.reduce((sum, item) => sum + item.checks.clarificationTurns, 0);
-  const totalUsage = result.cases.reduce<ModelUsage | null>((acc, item) => {
-    if (!item.usage) return acc;
-    return {
-      inputTokens: (acc?.inputTokens ?? 0) + (item.usage.inputTokens ?? 0),
-      outputTokens: (acc?.outputTokens ?? 0) + (item.usage.outputTokens ?? 0),
-      totalTokens: (acc?.totalTokens ?? 0) + (item.usage.totalTokens ?? 0),
-    };
-  }, null);
-  const usageKnownCases = result.cases.filter((item) => item.usage !== null).length;
+  const usageKnownCases = result.cases.filter((item) => hasCompleteUsage(item.usage)).length;
+  const totalUsage = usageKnownCases === total && total > 0
+    ? result.cases.reduce<ModelUsage>(
+        (acc, item) => ({
+          inputTokens: acc.inputTokens! + item.usage!.inputTokens!,
+          outputTokens: acc.outputTokens! + item.usage!.outputTokens!,
+          totalTokens: acc.totalTokens! + item.usage!.totalTokens!,
+        }),
+        { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      )
+    : null;
 
   const failureDistribution = new Map<string, number>();
+  const addFailure = (kind: string): void => {
+    failureDistribution.set(kind, (failureDistribution.get(kind) ?? 0) + 1);
+  };
+  let executionFailureCases = 0;
+  let ruleCheckIssues = 0;
   for (const { outcome } of blockingFailures) {
-    failureDistribution.set(outcome.type, (failureDistribution.get(outcome.type) ?? 0) + 1);
+    addFailure(outcome.type);
+  }
+  for (const item of result.cases) {
+    const failedTurn = item.turns.find((turn) => turn.lifecycleStatus !== 'SUCCEEDED');
+    if (item.error !== null || item.turns.length === 0 || failedTurn) {
+      executionFailureCases += 1;
+      addFailure(failedTurn?.errorCode ? `execution_error (${failedTurn.errorCode})` : 'execution_error');
+    }
+    ruleCheckIssues += item.checks.evidenceBindingViolations.length + item.checks.formatFailures.length;
+    for (const _violation of item.checks.evidenceBindingViolations) addFailure('evidence_binding_violation');
+    for (const _failure of item.checks.formatFailures) addFailure('format_failure');
   }
 
   const identity = result.cases[0]?.configIdentity ?? {};
@@ -137,7 +163,7 @@ export function renderMarkdown(result: SuiteRunResult): string {
   lines.push('## 通过率');
   lines.push('');
   lines.push(`- blocking 通过：${passed}/${total}（${percent(passed, total)}）`);
-  lines.push(`- blocking 断言失败：${blockingFailures.length} 条；非 blocking 失败仅记录不判死`);
+  lines.push(`- blocking 断言失败：${blockingFailures.length} 条；执行失败：${executionFailureCases} 个 case；规则检查问题：${ruleCheckIssues} 条；非 blocking 失败仅记录不判死`);
   lines.push('');
   lines.push('| case | 结果 | 终态 | 追问轮 | 工具 | 耗时 ms | 说明 |');
   lines.push('| --- | --- | --- | --- | --- | --- | --- |');
@@ -178,7 +204,7 @@ export function renderMarkdown(result: SuiteRunResult): string {
   if (formatFailures.length > 0) for (const failure of formatFailures) lines.push(`  - ${failure}`);
   lines.push(`- 追问轮数：共 ${clarificationTurns} 轮 / ${totalTurns} 轮`);
   lines.push('');
-  lines.push('## 失败原因分布（blocking）');
+  lines.push('## 失败原因分布（blocking、执行与规则检查）');
   lines.push('');
   if (failureDistribution.size === 0) {
     lines.push('- 无失败。');

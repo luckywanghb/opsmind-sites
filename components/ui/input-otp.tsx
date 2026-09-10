@@ -6,6 +6,7 @@ import { OTPInput, OTPInputContext } from 'input-otp';
 import { cn } from '@/lib/utils';
 import { MinusIcon } from 'lucide-react';
 
+/* oxlint-disable jsx-a11y/prefer-tag-over-role -- The separator is a visual div containing an icon, and its ARIA role preserves the announcement without changing the OTP layout. */
 function InputOTP({
   className,
   containerClassName,

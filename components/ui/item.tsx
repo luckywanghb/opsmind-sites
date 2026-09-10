@@ -6,6 +6,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
 
+/* oxlint-disable jsx-a11y/prefer-tag-over-role -- ItemGroup accepts flexible item wrappers, so role=list preserves list semantics without requiring list-item DOM tags. */
 function ItemGroup({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div

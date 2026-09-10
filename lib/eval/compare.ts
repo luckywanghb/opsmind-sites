@@ -321,6 +321,7 @@ export function compareRuns(a: LoadedRun, b: LoadedRun): CompareReport {
   const bByCase = new Map(b.cases.map((item) => [item.caseId, item]));
   const onlyA = a.cases.filter((item) => !bByCase.has(item.caseId)).map((item) => item.caseId);
   const onlyB = b.cases.filter((item) => !aByCase.has(item.caseId)).map((item) => item.caseId);
+  const alignedCaseIds = new Set(a.cases.filter((item) => bByCase.has(item.caseId)).map((item) => item.caseId));
 
   const caseFlips: CaseFlipRecord[] = [];
   const counts: Record<CaseFlip, number> = { improved: 0, regressed: 0, still_passing: 0, still_failing: 0 };
@@ -350,11 +351,13 @@ export function compareRuns(a: LoadedRun, b: LoadedRun): CompareReport {
   // persisted in result.jsonl; pass→pass assertions are not observable).
   const aFailures = new Map<string, { record: AssertionFailureRecord; blocking: boolean }>();
   for (const item of a.cases) {
+    if (!alignedCaseIds.has(item.caseId)) continue;
     for (const failure of item.blockingFailures) aFailures.set(failureKey(item.caseId, failure.assertionId), { record: failure, blocking: true });
     for (const failure of item.nonBlockingFailures) aFailures.set(failureKey(item.caseId, failure.assertionId), { record: failure, blocking: false });
   }
   const bFailures = new Map<string, { record: AssertionFailureRecord; blocking: boolean }>();
   for (const item of b.cases) {
+    if (!alignedCaseIds.has(item.caseId)) continue;
     for (const failure of item.blockingFailures) bFailures.set(failureKey(item.caseId, failure.assertionId), { record: failure, blocking: true });
     for (const failure of item.nonBlockingFailures) bFailures.set(failureKey(item.caseId, failure.assertionId), { record: failure, blocking: false });
   }

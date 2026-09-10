@@ -39,6 +39,7 @@ import {
   type ConversationRepository,
   type RunRepository,
 } from '@/lib/server/persistence/contracts';
+import { MAX_RUN_PROGRESS_EVENTS_BYTES, RUN_PROGRESS_EVENTS_METADATA_KEY } from '@/lib/server/persistence/contracts';
 import type { ConfigRepository, FeedbackRepository } from './config';
 import { BUILTIN_CONFIG_VERSION_ID } from './config/defaults';
 import type { ChatInput } from './api';
@@ -362,6 +363,17 @@ function mergeReliabilityMetadata(
   return { ...runtimeMetadata, ...formatReliabilityMetadata(records) };
 }
 
+function boundedProgressEventsJson(events: AgentProgressEvent[]): string {
+  // Drop complete oldest events until the serialized array fits. This keeps
+  // every persisted value valid JSON and retains the most recent UI state.
+  while (events.length > 0) {
+    const serialized = JSON.stringify(events);
+    if (new TextEncoder().encode(serialized).byteLength <= MAX_RUN_PROGRESS_EVENTS_BYTES) return serialized;
+    events.shift();
+  }
+  return '[]';
+}
+
 function mapPersistenceError(error: unknown, runId: string | null): Error {
   const code = errorCode(error);
   if (code === 'CONVERSATION_CONFLICT' || code === 'CONVERSATION_IDENTITY_CONFLICT') {
@@ -422,7 +434,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
   // terminal record so a refresh still sees the full node history.
   const terminalProgressMetadata = (): Record<string, string> =>
     progressEvents.length > 0
-      ? { progress_events: JSON.stringify(progressEvents) }
+      ? { [RUN_PROGRESS_EVENTS_METADATA_KEY]: boundedProgressEventsJson(progressEvents) }
       : {};
   try {
     const state = createInitialState({ threadId, message: input.message, identity, context: lease.context });
@@ -434,7 +446,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
         await runtime.repositories.runs.updateProgress?.({
           runId,
           userId: owner.userId,
-          eventsJson: JSON.stringify(progressEvents),
+          eventsJson: boundedProgressEventsJson(progressEvents),
         });
         await hooks.onProgress?.(event);
       },

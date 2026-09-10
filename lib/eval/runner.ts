@@ -119,11 +119,24 @@ export function parseRegressionSuite(input: unknown): EvalSuite {
       if (typeof assertion.blocking !== 'boolean') {
         throw new Error(`case ${caseId} assertion ${assertion.assertion_id} requires a boolean blocking flag`);
       }
+      if (
+        assertion.turn_index !== undefined &&
+        (typeof assertion.turn_index !== 'number' ||
+          !Number.isInteger(assertion.turn_index) ||
+          !Number.isSafeInteger(assertion.turn_index) ||
+          assertion.turn_index < 0 ||
+          assertion.turn_index >= turns.length)
+      ) {
+        throw new Error(
+          `case ${caseId} assertion ${assertion.assertion_id} has turn_index ${String(assertion.turn_index)} out of range for ${turns.length} turn(s)`,
+        );
+      }
       return {
         assertion_id: assertion.assertion_id,
         type: assertion.type as RegressionAssertion['type'],
         expected: assertion.expected,
         blocking: assertion.blocking,
+        ...(typeof assertion.turn_index === 'number' ? { turn_index: assertion.turn_index } : {}),
         ...(typeof assertion.notes === 'string' ? { notes: assertion.notes } : {}),
       };
     });
@@ -358,20 +371,38 @@ function toolCallsFromInvocations(invocations: readonly RecordedInvocation[], tu
         tool: typeof value.selected_tool === 'string' ? value.selected_tool : 'unknown',
         arguments: isRecord(value.arguments) ? (value.arguments as JsonObject) : null,
       };
-    });
+  });
+}
+
+function hasCompleteUsage(usage: ModelUsage | null): usage is { inputTokens: number; outputTokens: number; totalTokens: number } {
+  return (
+    usage !== null &&
+    typeof usage.inputTokens === 'number' &&
+    Number.isFinite(usage.inputTokens) &&
+    usage.inputTokens >= 0 &&
+    typeof usage.outputTokens === 'number' &&
+    Number.isFinite(usage.outputTokens) &&
+    usage.outputTokens >= 0 &&
+    typeof usage.totalTokens === 'number' &&
+    Number.isFinite(usage.totalTokens) &&
+    usage.totalTokens >= 0
+  );
 }
 
 function sumUsage(invocations: readonly RecordedInvocation[]): ModelUsage | null {
-  let sawUsage = false;
+  if (invocations.length === 0) return null;
+  // A missing field in any provider response makes the aggregate incomplete;
+  // do not turn unknown token counts into zero while summing a case.
+  if (invocations.some((entry) => !hasCompleteUsage(entry.usage))) return null;
   const total: ModelUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   for (const entry of invocations) {
-    if (!entry.usage) continue;
-    sawUsage = true;
-    total.inputTokens = (total.inputTokens ?? 0) + (entry.usage.inputTokens ?? 0);
-    total.outputTokens = (total.outputTokens ?? 0) + (entry.usage.outputTokens ?? 0);
-    total.totalTokens = (total.totalTokens ?? 0) + (entry.usage.totalTokens ?? 0);
+    // The completeness guard above narrows all fields for the aggregate.
+    const usage = entry.usage!;
+    total.inputTokens = (total.inputTokens ?? 0) + usage.inputTokens;
+    total.outputTokens = (total.outputTokens ?? 0) + usage.outputTokens;
+    total.totalTokens = (total.totalTokens ?? 0) + usage.totalTokens;
   }
-  return sawUsage ? total : null;
+  return total;
 }
 
 const CONFIG_IDENTITY_KEYS = [
@@ -493,7 +524,9 @@ async function runCase(
     title: testCase.title,
     origin: testCase.origin ?? null,
     expectedBehavior: testCase.expected_behavior ?? null,
-    passed: evaluation.passed,
+    // A persistence/finalization error can leave a stored Run looking
+    // successful. The case result must still remain on the failing side.
+    passed: evaluation.passed && caseError === null,
     evaluation,
     checks,
     turns,

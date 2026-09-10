@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 
+/* oxlint-disable jsx-a11y/prefer-tag-over-role -- Carousel uses generic div containers for flexible ARIA region and slide semantics. */
 type CarouselApi = UseEmblaCarouselType[1];
 type UseCarouselParameters = Parameters<typeof useEmblaCarousel>;
 type CarouselOptions = UseCarouselParameters[0];
@@ -58,14 +59,6 @@ function Carousel({
     },
     plugins,
   );
-  const [canScrollPrev, setCanScrollPrev] = React.useState(false);
-  const [canScrollNext, setCanScrollNext] = React.useState(false);
-
-  const onSelect = React.useCallback((api: CarouselApi) => {
-    if (!api) return;
-    setCanScrollPrev(api.canScrollPrev());
-    setCanScrollNext(api.canScrollNext());
-  }, []);
 
   const scrollPrev = React.useCallback(() => {
     api?.scrollPrev();
@@ -88,21 +81,42 @@ function Carousel({
     [scrollPrev, scrollNext],
   );
 
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => {
+      if (!api) return () => {};
+      api.on('reInit', onStoreChange);
+      api.on('select', onStoreChange);
+
+      return () => {
+        api.off('reInit', onStoreChange);
+        api.off('select', onStoreChange);
+      };
+    },
+    [api],
+  );
+  const getCanScrollPrev = React.useCallback(
+    () => api?.canScrollPrev() ?? false,
+    [api],
+  );
+  const getCanScrollNext = React.useCallback(
+    () => api?.canScrollNext() ?? false,
+    [api],
+  );
+  const canScrollPrev = React.useSyncExternalStore(
+    subscribe,
+    getCanScrollPrev,
+    () => false,
+  );
+  const canScrollNext = React.useSyncExternalStore(
+    subscribe,
+    getCanScrollNext,
+    () => false,
+  );
+
   React.useEffect(() => {
     if (!api || !setApi) return;
     setApi(api);
   }, [api, setApi]);
-
-  React.useEffect(() => {
-    if (!api) return;
-    onSelect(api);
-    api.on('reInit', onSelect);
-    api.on('select', onSelect);
-
-    return () => {
-      api?.off('select', onSelect);
-    };
-  }, [api, onSelect]);
 
   return (
     <CarouselContext.Provider

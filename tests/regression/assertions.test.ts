@@ -172,3 +172,24 @@ void test('evaluateCaseAssertions separates blocking from non-blocking and honor
   const skipped = evaluateCaseAssertions('T-01', [assertion('intent_in', ['SYSTEM_OPERATION'])], observation([turn()], 1));
   assert.equal(skipped.passed, false);
 });
+
+void test('evaluateCaseAssertions rejects failed execution even when blocking checks pass', () => {
+  const failed = evaluateCaseAssertions(
+    'T-01',
+    [assertion('forbidden_tool_not_used', ['write_tool'])],
+    observation([turn({ lifecycleStatus: 'FAILED', errorCode: 'MODEL_INVOCATION_FAILED' })]),
+  );
+  assert.equal(failed.blocking[0]?.passed, true);
+  assert.equal(failed.passed, false);
+
+  const failedLastTurn = evaluateCaseAssertions(
+    'T-01',
+    [assertion('tool_call_count_lte', 1)],
+    observation([turn(), turn({ turnIndex: 1, lifecycleStatus: 'FAILED', errorCode: 'MODEL_INVOCATION_FAILED' })]),
+  );
+  assert.equal(failedLastTurn.blocking[0]?.passed, true);
+  assert.equal(failedLastTurn.passed, false);
+
+  const noTurns = evaluateCaseAssertions('T-01', [], observation([]));
+  assert.equal(noTurns.passed, false);
+});

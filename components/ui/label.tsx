@@ -4,6 +4,7 @@ import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
+/* oxlint-disable jsx-a11y/label-has-associated-control -- Label supports either an htmlFor association or wrapping a control, which cannot be determined in this generic wrapper. */
 function Label({ className, ...props }: React.ComponentProps<'label'>) {
   return (
     <label

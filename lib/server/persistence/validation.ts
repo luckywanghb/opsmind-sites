@@ -32,6 +32,8 @@ import {
   MAX_CONVERSATION_ID_LENGTH,
   MAX_IMPORTANT_ENTITIES,
   MAX_RUN_ERROR_CODE_LENGTH,
+  MAX_RUN_PROGRESS_EVENTS_BYTES,
+  RUN_PROGRESS_EVENTS_METADATA_KEY,
   MAX_RUNTIME_METADATA_KEYS,
   MAX_RUN_METADATA_VALUE_LENGTH,
   MAX_TRACE_NODE_LENGTH,
@@ -90,6 +92,22 @@ function jsonByteLength(value: unknown): number {
     return new TextEncoder().encode(JSON.stringify(value)).byteLength;
   } catch {
     return Number.POSITIVE_INFINITY;
+  }
+}
+
+/** Validates the special runtime metadata value used by live progress writes. */
+export function validateProgressEventsJson(value: unknown): void {
+  if (typeof value !== 'string' || new TextEncoder().encode(value).byteLength > MAX_RUN_PROGRESS_EVENTS_BYTES) {
+    failRun('progress events exceed their size budget');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    failRun('progress events are not valid JSON');
+  }
+  if (!Array.isArray(parsed) || !isFiniteJsonValue(parsed) || jsonByteLength(parsed) > MAX_RUN_PROGRESS_EVENTS_BYTES) {
+    failRun('progress events are not a bounded JSON array');
   }
 }
 
@@ -667,9 +685,13 @@ export function canonicalRun(
       if (
         !key ||
         key.length > 128 ||
-        typeof item !== 'string' ||
-        item.length > MAX_RUN_METADATA_VALUE_LENGTH
+        typeof item !== 'string'
       ) {
+        throw new Error('runtime metadata contains an invalid value');
+      }
+      if (key === RUN_PROGRESS_EVENTS_METADATA_KEY) {
+        validateProgressEventsJson(item);
+      } else if (item.length > MAX_RUN_METADATA_VALUE_LENGTH) {
         throw new Error('runtime metadata contains an invalid value');
       }
       runtimeMetadata[key] = item;

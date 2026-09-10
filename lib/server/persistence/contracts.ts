@@ -50,6 +50,11 @@ export const MAX_RUN_ERROR_CODE_LENGTH = 128;
 // latency summaries. It remains a string map for the existing D1 contract,
 // with a larger value bound than the small build identifiers above.
 export const MAX_RUN_METADATA_VALUE_LENGTH = 2_000;
+// Progress is a bounded JSON array rather than a normal identity/diagnostic
+// value. Keep its larger budget explicit so both live updates and terminal
+// writes apply the same limit.
+export const RUN_PROGRESS_EVENTS_METADATA_KEY = 'progress_events';
+export const MAX_RUN_PROGRESS_EVENTS_BYTES = 16 * 1024;
 export const MAX_TRACE_NODE_LENGTH = 128;
 export const MAX_TRACE_SUMMARY_LENGTH = 500;
 export const MAX_RUNTIME_METADATA_KEYS = 20;

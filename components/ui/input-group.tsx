@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 
+/* oxlint-disable jsx-a11y/prefer-tag-over-role -- InputGroup and InputGroupAddon are generic wrappers whose children vary, so fieldset or another suggested tag would change their semantics. */
+/* oxlint-disable jsx-a11y/click-events-have-key-events -- InputGroupAddon's click only forwards pointer focus to the contained input; the contained controls remain keyboard accessible. */
+/* oxlint-disable jsx-a11y/no-noninteractive-element-interactions -- The pointer focus affordance is intentionally implemented on the generic addon wrapper. */
 function InputGroup({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div

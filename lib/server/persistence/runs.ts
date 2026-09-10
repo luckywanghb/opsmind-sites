@@ -37,6 +37,7 @@ import {
   canonicalStoredRun,
   canonicalStoredStep,
   runJson,
+  validateProgressEventsJson,
   type StoredRow,
 } from './validation';
 
@@ -245,6 +246,7 @@ export class D1RunRepository implements RunRepository {
 
   async updateProgress(input: { runId: string; userId: string; eventsJson: string }): Promise<void> {
     try {
+      validateProgressEventsJson(input.eventsJson);
       const result = await prepare(
         this.db,
         `UPDATE agent_runs

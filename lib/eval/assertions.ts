@@ -14,6 +14,8 @@
  *   legitimately classify as CONTINUE_CASE.
  * - `terminal_status_in` / `final_action_in` / `handoff_required` /
  *   `reply_nonempty` read the LAST executed turn.
+ * - An assertion with `turn_index` reads only that zero-based executed turn;
+ *   assertions without it retain the first/last/all-turn conventions above.
  * - `terminal_status_in` compares case-insensitively so golden values such as
  *   `WAITING_USER` match the runtime's `waiting_user` terminal string, and
  *   canonicalizes the runtime alias `completed` to the task-level `RESOLVED`
@@ -150,6 +152,16 @@ function lastTurn(observation: EvalCaseObservation): EvalTurnRecord | null {
   return observation.turns[observation.turns.length - 1] ?? null;
 }
 
+function scopeToAssertionTurn(
+  assertion: RegressionAssertion,
+  observation: EvalCaseObservation,
+): EvalCaseObservation | null {
+  if (assertion.turn_index === undefined || assertion.type === 'same_thread_across_turns') return observation;
+  const turn = observation.turns.find((item) => item.turnIndex === assertion.turn_index);
+  if (!turn) return null;
+  return { ...observation, turns: [turn] };
+}
+
 function allEvidence(observation: EvalCaseObservation): EvalEvidenceItem[] {
   return observation.turns.flatMap((turn) => turn.evidence);
 }
@@ -174,6 +186,12 @@ export function evaluateAssertion(
   const fail = (detail: string): AssertionOutcome => ({ ...base, passed: false, detail });
   const pass = (detail: string): AssertionOutcome => ({ ...base, passed: true, detail });
   const expected = assertion.expected;
+
+  const scopedObservation = scopeToAssertionTurn(assertion, observation);
+  if (!scopedObservation) {
+    return fail(`turn ${assertion.turn_index! + 1} was not executed`);
+  }
+  observation = scopedObservation;
 
   if (observation.turns.length === 0) {
     return fail('case produced no executed turns');
@@ -336,7 +354,10 @@ export function evaluateCaseAssertions(
     const outcome = evaluateAssertion(assertion, observation);
     (assertion.blocking ? blocking : nonBlocking).push(outcome);
   }
-  const fullyExecuted = observation.skippedTurns === 0;
+  const fullyExecuted =
+    observation.skippedTurns === 0 &&
+    observation.turns.length > 0 &&
+    observation.turns.every((turn) => turn.lifecycleStatus === 'SUCCEEDED');
   const passed = fullyExecuted && blocking.every((outcome) => outcome.passed);
   return { caseId, passed, blocking, nonBlocking };
 }

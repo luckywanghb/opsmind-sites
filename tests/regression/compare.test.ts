@@ -164,15 +164,16 @@ void test('empty regression section is explicit; small-sample disclaimer present
 void test('unmatched cases are excluded from flips and listed', () => {
   const a = load([
     { caseId: 'C-01', passed: true },
-    { caseId: 'C-ONLY-A', passed: true },
+    { caseId: 'C-ONLY-A', passed: false, blockingFailures: [{ assertion_id: 'a-only', type: 'intent_in', detail: 'not run in B' }] },
   ]);
   const b = load([
     { caseId: 'C-01', passed: false, blockingFailures: [{ assertion_id: 'x', type: 'reply_nonempty', detail: 'd' }] },
-    { caseId: 'C-ONLY-B', passed: true },
+    { caseId: 'C-ONLY-B', passed: false, blockingFailures: [{ assertion_id: 'b-only', type: 'intent_in', detail: 'not run in A' }] },
   ]);
   const report = compareRuns(a, b);
   assert.equal(report.caseFlips.length, 1);
   assert.deepEqual(report.unmatched, { onlyA: ['C-ONLY-A'], onlyB: ['C-ONLY-B'] });
+  assert.deepEqual(report.assertionFlips.map((item) => item.assertionId), ['x']);
   const markdown = renderCompareMarkdown(report);
   assert.match(markdown, /仅 A 存在：C-ONLY-A/);
   assert.match(markdown, /仅 B 存在：C-ONLY-B/);

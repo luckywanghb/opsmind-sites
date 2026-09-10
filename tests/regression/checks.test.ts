@@ -72,6 +72,46 @@ void test('evidence binding flags unknown ids and missing fields', () => {
   assert.match(result.evidenceBindingViolations[1], /sla_hours/);
 });
 
+void test('evidence binding follows explicit roots and complete nested paths', () => {
+  const plans: CapturedGenerationPlan[] = [
+    {
+      turnIndex: 0,
+      task: 'RESPONSE_GENERATION',
+      terminalMode: 'REPLY',
+      evidenceReferences: [
+        { evidenceId: 'E1', path: 'key_fields.status' },
+        { evidenceId: 'E1', path: 'metadata.result_status' },
+        { evidenceId: 'E1', path: 'key_fields.nested.items.0.id' },
+        { evidenceId: 'E1', path: 'key_fields.nested.missing' },
+        { evidenceId: 'E1', path: 'key_fields.constructor' },
+        { evidenceId: 'E1', path: 'metadata.result_status.value' },
+      ],
+    },
+  ];
+  const result = runRuleChecks(
+    observation([
+      turn({
+        evidence: [
+          {
+            evidenceId: 'E1',
+            source: 'work_order_query',
+            keyFields: {
+              status: 'APPROVING',
+              nested: { items: [{ id: 'item-1' }] },
+            },
+            metadata: { result_status: 'found' },
+          },
+        ],
+      }),
+    ]),
+    plans,
+  );
+  assert.equal(result.evidenceBindingViolations.length, 3);
+  assert.match(result.evidenceBindingViolations[0], /nested\.missing/);
+  assert.match(result.evidenceBindingViolations[1], /constructor/);
+  assert.match(result.evidenceBindingViolations[2], /metadata\.result_status\.value/);
+});
+
 void test('unfounded identifiers in the reply are flagged, evidenced ones are not', () => {
   const grounded = runRuleChecks(observation([turn()]), []);
   assert.deepEqual(grounded.unfoundedClaimFlags, []);

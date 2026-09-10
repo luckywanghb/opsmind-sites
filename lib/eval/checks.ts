@@ -64,6 +64,47 @@ function evidenceHaystack(turn: EvalTurnRecord): string {
   return JSON.stringify(turn.evidence.map((item) => ({ keyFields: item.keyFields, metadata: item.metadata })));
 }
 
+type EvidencePath = { root: 'keyFields' | 'metadata'; segments: string[] };
+
+/** Mirrors grounding.ts path normalization for the persisted-plan recheck. */
+function normalizeEvidencePath(value: string): EvidencePath | null {
+  if (!value.trim() || /\s|\.\./.test(value) || value.startsWith('/') || value.endsWith('/')) return null;
+  const parts = value.split('.');
+  if (parts.some((part) => part.length === 0)) return null;
+  if (parts[0] === 'key_fields' || parts[0] === 'metadata') {
+    if (parts.length < 2) return null;
+    return { root: parts[0] === 'metadata' ? 'metadata' : 'keyFields', segments: parts.slice(1) };
+  }
+  return { root: 'keyFields', segments: parts };
+}
+
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+/** Returns whether the complete path resolves to a non-null JSON value. */
+function resolvesEvidencePath(item: EvalTurnRecord['evidence'][number], rawPath: string): boolean {
+  const path = normalizeEvidencePath(rawPath);
+  if (!path) return false;
+  // Runtime grounding only exposes this compact metadata field.
+  if (path.root === 'metadata' && (path.segments.length !== 1 || path.segments[0] !== 'result_status')) return false;
+
+  let current: unknown = path.root === 'metadata' ? item.metadata : item.keyFields;
+  for (const segment of path.segments) {
+    if (Array.isArray(current)) {
+      if (!/^(0|[1-9][0-9]*)$/.test(segment)) return false;
+      const index = Number(segment);
+      if (!Number.isSafeInteger(index) || !hasOwn(current, segment)) return false;
+      current = current[index];
+    } else if (typeof current === 'object' && current !== null && hasOwn(current, segment)) {
+      current = (current as Record<string, unknown>)[segment];
+    } else {
+      return false;
+    }
+  }
+  return current !== null && current !== undefined;
+}
+
 function looksLikeJsonLeak(reply: string): boolean {
   const trimmed = reply.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) return true;
@@ -100,8 +141,7 @@ export function runRuleChecks(
         );
         continue;
       }
-      const topField = reference.path.split('.')[0];
-      if (!topField || !(topField in item.keyFields)) {
+      if (!resolvesEvidencePath(item, reference.path)) {
         evidenceBindingViolations.push(
           `turn ${plan.turnIndex + 1}: plan ${plan.task} references ${reference.evidenceId}.${reference.path} but the evidence has no such field`,
         );

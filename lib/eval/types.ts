@@ -35,6 +35,8 @@ export interface RegressionAssertion {
   type: RegressionAssertionType;
   expected?: unknown;
   blocking: boolean;
+  /** When present, evaluate this assertion against that zero-based turn. */
+  turn_index?: number;
   notes?: string;
 }
 
