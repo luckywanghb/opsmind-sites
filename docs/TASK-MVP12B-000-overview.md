@@ -1,6 +1,15 @@
 # TASK-MVP12B-000 — MVP1.2b 优化可验证（总卡）
 
-Status: 已派发开发（2026-09-10，k3-256k/high × 3 并行，写集不相交）；用户已确认"把 1.2 的版本都处理完"，1.2b 开发授权成立。
+Status: 开发完成并集成验证通过（2026-09-10，main `62fbf64`）；用户已确认"把 1.2 的版本都处理完"，1.2b 开发授权成立。
+
+## 集成记录（2026-09-10）
+
+- M12B-01 `d3cd357` / M12B-02 `e411b57` / M12B-03 `b232591` 已合入 main；worktree 与任务分支已清理。
+- 集成验证：`npm run build` ✓、`tsc --noEmit` ✓、全量 209 测试 207 通过 / 0 失败 / 2 跳过（基线 196 + 新增 13，无劣化）。
+- CLI `--config` 正路实跑完成（M12B-01 唯一遗留验收项）：注入快照跑 selftest 套件 3/3 通过，`configIdentity` 正确记录注入身份，产物在 `docs/regression/mvp12b-01-config-injection/`。
+- 全链路冒烟：builtin 基线 vs 注入快照 → compare 出报告（改善 0 / 退化 0 / 持续通过 3，"无退化"小节与小样本声明在位），产物在 `docs/regression/mvp12b-chain-smoke/`。
+- M12B-03 越界说明（已审）：两个 UI 测试在暂停期断言"无试验入口"，与恢复任务直接矛盾，做了最小断言翻转（锁定恢复后导航 5 项 + `tab=experiments` 直达），未放宽口径 —— 判断为合理。
+- 遗留执行步骤（用户侧）：live 回归需 `DEEPSEEK_API_KEY`；UI 浏览器冒烟清单见 `docs/mvp12b-03-experiment-entry-development.md`。
 
 ## 目标
 
