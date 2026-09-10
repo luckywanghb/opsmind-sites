@@ -302,7 +302,7 @@ function rotatePage(
   return (page + direction + pageCount) % pageCount;
 }
 
-void test('rendered settings navigation exposes query-only anchors and no experiment entry', async () => {
+void test('rendered settings navigation exposes query-only anchors including the experiment entry', async () => {
   const settings = await readSource(settingsSourceUrl);
   const sectionItems = variableInitializer(settings, 'sectionItems');
   assert.ok(sectionItems && ts.isArrayLiteralExpression(sectionItems));
@@ -317,8 +317,14 @@ void test('rendered settings navigation exposes query-only anchors and no experi
     assert.ok(id, 'each settings section has an id');
     return literalValue(id.initializer);
   });
-  assert.deepEqual(sectionIds, ['knowledge', 'prompts', 'models', 'feedback']);
-  assert.equal(sectionIds.includes('experiments'), false);
+  assert.deepEqual(sectionIds, [
+    'knowledge',
+    'prompts',
+    'models',
+    'experiments',
+    'feedback',
+  ]);
+  assert.equal(sectionIds.includes('experiments'), true);
 
   const rendered = renderToStaticMarkup(React.createElement(SettingsWorkspace));
   const renderedHrefs = extractRenderedAnchorHrefs(rendered);
@@ -332,8 +338,9 @@ void test('rendered settings navigation exposes query-only anchors and no experi
     assert.notEqual(url.searchParams.get('tab'), null);
     assert.equal(url.hash, '');
   }
-  assert.equal(rendered.includes('用于试验'), false);
-  assert.equal(rendered.includes('tab=experiments'), false);
+  assert.equal(rendered.includes('tab=experiments'), true);
+  assert.equal(settings.text.includes('用于试验'), true);
+  assert.equal(settings.text.includes('void onUseForExperiment'), false);
 });
 
 void test('home settings anchors are native JSX anchors with stable tab URLs', async () => {

@@ -12,6 +12,7 @@ import {
   Code2,
   FilePlus2,
   Flag,
+  FlaskConical,
   History,
   LoaderCircle,
   RotateCcw,
@@ -138,6 +139,12 @@ const sectionItems: readonly {
     label: '模型路由',
     detail: 'DeepSeek 白名单',
     icon: Settings2,
+  },
+  {
+    id: 'experiments',
+    label: '配置试验',
+    detail: '同输入版本比较',
+    icon: FlaskConical,
   },
   { id: 'feedback', label: '改进样本', detail: 'Run 反馈与预期', icon: Flag },
 ];
@@ -926,7 +933,7 @@ function ExperimentPanel({
         <SectionHeading
           kicker="CONTROLLED PREVIEW"
           title="用一次真实试验验证配置"
-          description="试验会建立独立 preview Run，不续接生产对话，也不会修改 active 配置。"
+          description="试验为只读预览与对比：建立独立 preview Run，不续接生产对话，也不会修改正式配置；发布需在版本栏目人工操作。"
         />
         {feedbackContext && (
           <div className="settings-experiment-context">
@@ -1194,16 +1201,13 @@ function FeedbackPanel({
   onUpdate: () => void;
   onUseForExperiment: (record: FeedbackRecord) => void;
 }) {
-  // Keep the callback wired for the deferred experiment surface without
-  // exposing an entry point while configuration experiments are paused.
-  void onUseForExperiment;
   return (
     <div className="settings-feedback-layout">
       <div className="settings-feedback-main">
         <SectionHeading
           kicker="QUALITY LOOP"
           title="把一次运行变成可复用样本"
-          description="标记错误或不完整的 Run，记录可验证的期望结果。配置试验功能暂缓开放，后续会重新启用。"
+          description="标记错误或不完整的 Run，记录可验证的期望结果。可将样本载入配置试验面板，运行预览或双版本对比。"
         />
         <div className="settings-feedback-form">
           <div className="settings-feedback-form__header">
@@ -1382,6 +1386,14 @@ function FeedbackPanel({
                   <p>{record.expectedResult}</p>
                   {record.note && <small>{record.note}</small>}
                   <div className="settings-sample__actions">
+                    <button
+                      type="button"
+                      className="settings-text-button"
+                      onClick={() => onUseForExperiment(record)}
+                      disabled={saving}
+                    >
+                      <FlaskConical aria-hidden="true" /> 用于试验
+                    </button>
                     <button
                       type="button"
                       className="settings-text-button"
@@ -2313,7 +2325,7 @@ export function SettingsWorkspace() {
             <Settings2 aria-hidden="true" />
             <div>
               <strong>配置工作区</strong>
-              <span>知识 · Prompt · 模型 · 反馈</span>
+              <span>知识 · Prompt · 模型 · 试验 · 反馈</span>
             </div>
           </div>
           <nav className="settings-nav__items">
@@ -2355,8 +2367,8 @@ export function SettingsWorkspace() {
           <div className="settings-nav__scope">
             <ShieldCheck aria-hidden="true" />
             <p>
-              当前开放知识、Prompt、模型三项基础配置。配置试验与 A / B
-              比较暂缓开放；已保存的反馈样本仍可查看和编辑。
+              知识、Prompt、模型为可编辑的基础配置；配置试验与 A / B
+              比较为只读预览，不会修改正式配置。反馈样本可一键载入试验面板。
             </p>
           </div>
         </aside>
