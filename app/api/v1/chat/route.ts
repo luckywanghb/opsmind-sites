@@ -46,12 +46,16 @@ export async function POST(request: Request): Promise<Response> {
     // event carries the exact payload of the non-streaming response; an
     // `error` event carries the normalized error body.
     const encoder = new TextEncoder();
+    // Some edge proxies hold very small SSE chunks until the response closes.
+    // A comment frame is ignored by the client parser but makes each event
+    // large enough to flush through those buffering thresholds immediately.
+    const flushPadding = `: ${' '.repeat(2048)}\n\n`;
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         const send = (event: string, data: unknown) => {
           controller.enqueue(
             encoder.encode(
-              `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+              `event: ${event}\ndata: ${JSON.stringify(data)}\n\n${flushPadding}`,
             ),
           );
         };
@@ -83,6 +87,8 @@ export async function POST(request: Request): Promise<Response> {
       headers: {
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-store, no-transform',
+        'content-encoding': 'identity',
+        'x-accel-buffering': 'no',
         'x-request-id': requestId,
       },
     });
