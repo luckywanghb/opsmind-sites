@@ -48,10 +48,18 @@ export interface ModelMetadata {
   model: string;
   latencyMs: number | null;
   requestId: string | null;
+  /** Token usage reported by the provider, when the API returns it. */
+  usage?: ModelUsage | null;
   attempts?: StructuredAttemptMetadata[];
   correctionCount?: number;
   recovered?: boolean;
   failureCategory?: StructuredFailureCategory | null;
+}
+
+export interface ModelUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
 }
 
 export interface ModelInvocation<T> {
@@ -694,6 +702,25 @@ function responseField(value: unknown, name: string): unknown {
   return isRecord(value) ? value[name] : undefined;
 }
 
+function usageNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Reads the token usage block from a DeepSeek Responses payload. Returns null
+ * when the provider omits usage entirely; callers must treat cost as unknown
+ * rather than zero in that case.
+ */
+function responseUsage(payload: unknown): ModelUsage | null {
+  const usage = responseField(payload, 'usage');
+  if (!isRecord(usage)) return null;
+  const inputTokens = usageNumber(usage.input_tokens ?? usage.prompt_tokens);
+  const outputTokens = usageNumber(usage.output_tokens ?? usage.completion_tokens);
+  const totalTokens = usageNumber(usage.total_tokens);
+  if (inputTokens === null && outputTokens === null && totalTokens === null) return null;
+  return { inputTokens, outputTokens, totalTokens };
+}
+
 function responseContent(response: unknown): string {
   const outputText = responseField(response, 'output_text');
   if (typeof outputText === 'string') return outputText;
@@ -799,6 +826,7 @@ export class DeepSeekProvider implements ModelProvider {
           model,
           latencyMs: Math.max(0, Date.now() - started),
           requestId: typeof responseField(payload, '_request_id') === 'string' ? responseField(payload, '_request_id') as string : null,
+          usage: responseUsage(payload),
         },
       };
     } catch (error) {
