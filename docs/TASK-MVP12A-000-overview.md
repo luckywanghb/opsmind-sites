@@ -1,6 +1,13 @@
 # TASK-MVP12A-000 — MVP1.2a 问题可衡量（总卡）
 
-Status: 已派发开发（2026-09-10，k3-256k/high × 2）；线上 MVP1.1.1 发布校验已通过（Sites 版本 14，用户实测全过）。
+Status: 开发完成并集成验证通过（2026-09-10，main `61fa537`）；线上 MVP1.1.1 发布校验已通过（Sites 版本 14，用户实测全过）。
+
+## 集成记录（2026-09-10）
+
+- M12A-01 `0aed649` / M12A-02 `a55ab81` 已合入 main；worktree 与任务分支已清理。
+- 集成验证：`npm run build` ✓、`tsc --noEmit` ✓、全量 196 测试 194 通过 / 0 失败 / 2 跳过（opt-in 真实模型用例）。
+- 集成审查发现并修复一处语义鸿沟：套件终态用任务级词汇 `RESOLVED`，运行时发 `completed`，大小写折叠无法覆盖；断言层新增别名归一（`completed ≡ RESOLVED`，双向），已加锁定测试（`61fa537`）。
+- 遗留执行步骤（用户侧）：live 模式整组回归需 `DEEPSEEK_API_KEY`，命令见 `docs/TASK-MVP12A-02-runner.md` 与 `docs/mvp12a-02-runner-development.md`。
 
 ## 目标
 
