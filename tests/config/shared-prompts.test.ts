@@ -73,13 +73,13 @@ void test('new defaults do not teach course-only output fields or tools', () => 
   );
 });
 
-void test('no-configuration routes use Pro while explicit route overrides remain intact', () => {
+void test('no-configuration routes use Flash while explicit test overrides remain intact', () => {
   assert.deepEqual(
     Object.fromEntries(Object.entries(defaultRoutes()).map(([profile, route]) => [profile, route.model])),
     {
-      CHEAP: 'deepseek-v4-pro',
-      STRONG: 'deepseek-v4-pro',
-      FALLBACK: 'deepseek-v4-pro',
+      CHEAP: 'deepseek-v4-flash',
+      STRONG: 'deepseek-v4-flash',
+      FALLBACK: 'deepseek-v4-flash',
     },
   );
   assert.deepEqual(

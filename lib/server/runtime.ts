@@ -11,10 +11,10 @@ import { safeFailureSteps as projectSafeFailureSteps } from '@/lib/agent/errors'
 import { ToolRegistry } from '@/lib/agent/tools';
 import { defaultToolRegistrations } from '@/lib/agent/tools';
 import {
+  DEEPSEEK_ACTIVE_MODEL_ID,
   DEEPSEEK_MODEL_IDS,
   type ConfigModelRoutes,
   type ConfigSnapshot,
-  type DeepSeekModelId,
 } from '@/lib/config/contracts';
 import {
   createInitialState,
@@ -82,35 +82,21 @@ export interface SiteRuntime {
   draftRevision?: number | null;
 }
 
-function allowlistedModel(value: unknown): value is DeepSeekModelId {
-  return typeof value === 'string' && DEEPSEEK_MODEL_IDS.includes(value as DeepSeekModelId);
-}
-
-export function buildProductionGateway(environment: SiteEnvironment, configuredRoutes?: ConfigModelRoutes): ModelGateway {
+export function buildProductionGateway(environment: SiteEnvironment, _configuredRoutes?: ConfigModelRoutes): ModelGateway {
   if (typeof environment.DEEPSEEK_API_KEY !== 'string' || !environment.DEEPSEEK_API_KEY.trim()) {
     throw new ModelInvocationError('DeepSeek model provider is not configured');
   }
   const provider = new DeepSeekProvider({
     apiKey: environment.DEEPSEEK_API_KEY,
     baseUrl: typeof environment.DEEPSEEK_BASE_URL === 'string' ? environment.DEEPSEEK_BASE_URL : undefined,
-    cheapModel: typeof environment.OPSMIND_CHEAP_MODEL === 'string' ? environment.OPSMIND_CHEAP_MODEL : undefined,
-    strongModel: typeof environment.OPSMIND_STRONG_MODEL === 'string' ? environment.OPSMIND_STRONG_MODEL : undefined,
+    cheapModel: DEEPSEEK_ACTIVE_MODEL_ID,
+    strongModel: DEEPSEEK_ACTIVE_MODEL_ID,
     reasoningEffort: typeof environment.DEEPSEEK_REASONING_EFFORT === 'string' ? environment.DEEPSEEK_REASONING_EFFORT : undefined,
     timeoutSeconds: typeof environment.DEEPSEEK_TIMEOUT_SECONDS === 'number' ? environment.DEEPSEEK_TIMEOUT_SECONDS : typeof environment.DEEPSEEK_TIMEOUT_SECONDS === 'string' ? Number(environment.DEEPSEEK_TIMEOUT_SECONDS) : undefined,
   });
-  const routes = defaultRoutes();
-  if (configuredRoutes) {
-    for (const profile of ['CHEAP', 'STRONG', 'FALLBACK'] as const) {
-      const route = configuredRoutes[profile];
-      if (route?.provider === 'deepseek' && allowlistedModel(route.model)) {
-        routes[profile] = { provider: 'deepseek', model: route.model };
-      }
-    }
-  } else {
-    if (allowlistedModel(environment.OPSMIND_CHEAP_MODEL)) routes.CHEAP.model = environment.OPSMIND_CHEAP_MODEL;
-    if (allowlistedModel(environment.OPSMIND_STRONG_MODEL)) routes.STRONG.model = environment.OPSMIND_STRONG_MODEL;
-    routes.FALLBACK.model = routes.CHEAP.model;
-  }
+  // Production deliberately ignores persisted and environment route overrides:
+  // every logical profile invokes the same Flash model directly.
+  const routes = defaultRoutes(DEEPSEEK_ACTIVE_MODEL_ID);
   return new ModelGateway({ routes, providers: { deepseek: provider } });
 }
 

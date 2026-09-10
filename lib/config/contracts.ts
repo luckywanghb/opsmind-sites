@@ -17,6 +17,8 @@ export const DEEPSEEK_MODEL_IDS = [
   'deepseek-v4-pro',
 ] as const;
 export type DeepSeekModelId = (typeof DEEPSEEK_MODEL_IDS)[number];
+/** The only model OpsMind is allowed to invoke in production. */
+export const DEEPSEEK_ACTIVE_MODEL_ID: DeepSeekModelId = 'deepseek-v4-flash';
 
 export const CONFIG_VERSION_STATUSES = ['PUBLISHED'] as const;
 export type ConfigVersionStatus = (typeof CONFIG_VERSION_STATUSES)[number];
@@ -205,11 +207,11 @@ export interface FeedbackResponse {
  * their own route copies.
  */
 export const DEFAULT_CONFIG_MODEL_ROUTES: ConfigModelRoutes = {
-  CHEAP: { profile: 'CHEAP', provider: 'deepseek', model: 'deepseek-v4-pro' },
-  STRONG: { profile: 'STRONG', provider: 'deepseek', model: 'deepseek-v4-pro' },
+  CHEAP: { profile: 'CHEAP', provider: 'deepseek', model: DEEPSEEK_ACTIVE_MODEL_ID },
+  STRONG: { profile: 'STRONG', provider: 'deepseek', model: DEEPSEEK_ACTIVE_MODEL_ID },
   // Kept as an allowlisted configuration slot; MVP1.1 does not auto-retry
   // through FALLBACK when a model call fails.
-  FALLBACK: { profile: 'FALLBACK', provider: 'deepseek', model: 'deepseek-v4-pro' },
+  FALLBACK: { profile: 'FALLBACK', provider: 'deepseek', model: DEEPSEEK_ACTIVE_MODEL_ID },
 };
 
 export const CONFIG_MODEL_PROFILES: readonly ModelProfile[] = ['CHEAP', 'STRONG', 'FALLBACK'];

@@ -1,6 +1,7 @@
 import {
   CONFIG_SNAPSHOT_SCHEMA_VERSION,
   CONFIG_MODEL_PROFILES,
+  DEEPSEEK_ACTIVE_MODEL_ID,
   type ConfigDraft,
   type ConfigDraftContent,
   type ConfigKnowledgeDocument,
@@ -280,16 +281,15 @@ const LEGACY_BUILTIN_V1_KNOWLEDGE_DOCUMENTS: readonly ConfigKnowledgeDocument[] 
 ] as const;
 
 const BUILTIN_V2_ROUTES: ConfigModelRoutes = {
-  // The v2 reliability freeze uses Pro for every current model slot.
-  // FALLBACK remains a reserved, non-dynamic slot.
-  CHEAP: { profile: 'CHEAP', provider: 'deepseek', model: 'deepseek-v4-pro' },
-  STRONG: { profile: 'STRONG', provider: 'deepseek', model: 'deepseek-v4-pro' },
-  FALLBACK: { profile: 'FALLBACK', provider: 'deepseek', model: 'deepseek-v4-pro' },
+  // All production slots invoke Flash directly. FALLBACK remains reserved.
+  CHEAP: { profile: 'CHEAP', provider: 'deepseek', model: 'deepseek-v4-flash' },
+  STRONG: { profile: 'STRONG', provider: 'deepseek', model: 'deepseek-v4-flash' },
+  FALLBACK: { profile: 'FALLBACK', provider: 'deepseek', model: 'deepseek-v4-flash' },
 };
 
 const LEGACY_BUILTIN_V1_ROUTES: ConfigModelRoutes = {
   CHEAP: { profile: 'CHEAP', provider: 'deepseek', model: 'deepseek-v4-flash' },
-  STRONG: { profile: 'STRONG', provider: 'deepseek', model: 'deepseek-v4-pro' },
+  STRONG: { profile: 'STRONG', provider: 'deepseek', model: 'deepseek-v4-flash' },
   FALLBACK: { profile: 'FALLBACK', provider: 'deepseek', model: 'deepseek-v4-flash' },
 };
 
@@ -345,7 +345,10 @@ export function draftFromSnapshot(snapshot: ConfigSnapshot, revision = 0, update
     knowledgeDocuments: snapshot.knowledgeDocuments.map((document) => ({ ...document })),
     prompts: { ...snapshot.prompts },
     routes: Object.fromEntries(
-      CONFIG_MODEL_PROFILES.map((profile) => [profile, { ...snapshot.routes[profile] }]),
+      CONFIG_MODEL_PROFILES.map((profile) => [profile, {
+        ...snapshot.routes[profile],
+        model: DEEPSEEK_ACTIVE_MODEL_ID,
+      }]),
     ) as ConfigModelRoutes,
   };
 }
@@ -355,7 +358,10 @@ export function contentFromSnapshot(snapshot: ConfigSnapshot): ConfigDraftConten
     knowledgeDocuments: snapshot.knowledgeDocuments.map((document) => ({ ...document })),
     prompts: { ...snapshot.prompts },
     routes: Object.fromEntries(
-      CONFIG_MODEL_PROFILES.map((profile) => [profile, { ...snapshot.routes[profile] }]),
+      CONFIG_MODEL_PROFILES.map((profile) => [profile, {
+        ...snapshot.routes[profile],
+        model: DEEPSEEK_ACTIVE_MODEL_ID,
+      }]),
     ) as ConfigModelRoutes,
   };
 }

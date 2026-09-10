@@ -735,8 +735,8 @@ export class DeepSeekProvider implements ModelProvider {
     this.options = {
       apiKey: options.apiKey.trim(),
       baseUrl: (options.baseUrl ?? 'https://api.deepseek.com').replace(/\/$/, ''),
-      cheapModel: options.cheapModel ?? 'deepseek-v4-pro',
-      strongModel: options.strongModel ?? 'deepseek-v4-pro',
+      cheapModel: options.cheapModel ?? 'deepseek-v4-flash',
+      strongModel: options.strongModel ?? 'deepseek-v4-flash',
       reasoningEffort: options.reasoningEffort ?? 'none',
       timeoutSeconds: options.timeoutSeconds ?? 60,
       fetchFn: options.fetchFn ?? fetch,
@@ -834,8 +834,8 @@ export class MockModelProvider implements ModelProvider {
 
 export function defaultRoutes(modelOverride?: string): Record<ModelProfile, { provider: string; model: string }> {
   return {
-    CHEAP: { provider: 'deepseek', model: modelOverride ?? 'deepseek-v4-pro' },
-    STRONG: { provider: 'deepseek', model: modelOverride ?? 'deepseek-v4-pro' },
-    FALLBACK: { provider: 'deepseek', model: modelOverride ?? 'deepseek-v4-pro' },
+    CHEAP: { provider: 'deepseek', model: modelOverride ?? 'deepseek-v4-flash' },
+    STRONG: { provider: 'deepseek', model: modelOverride ?? 'deepseek-v4-flash' },
+    FALLBACK: { provider: 'deepseek', model: modelOverride ?? 'deepseek-v4-flash' },
   };
 }
