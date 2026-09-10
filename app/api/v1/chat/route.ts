@@ -47,7 +47,7 @@ export async function POST(request: Request): Promise<Response> {
     // `error` event carries the normalized error body.
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
-      async start(controller) {
+      start(controller) {
         const send = (event: string, data: unknown) => {
           controller.enqueue(
             encoder.encode(
@@ -55,29 +55,34 @@ export async function POST(request: Request): Promise<Response> {
             ),
           );
         };
-        try {
-          const result = await executeChat(
-            buildSiteRuntime(environment, repositories, configuration),
-            owner,
-            input,
-            requestId,
-            runId,
-            threadId,
-            { onProgress: (event) => send('progress', event) },
-          );
-          send('result', result);
-        } catch (error) {
-          send('error', errorInfo(error, requestId).body);
-        } finally {
-          controller.close();
-        }
+        // Do not return the execution promise from `start`. Hosted runtimes may
+        // wait for that promise to settle before exposing queued chunks, which
+        // collapses all progress updates into the final response.
+        void (async () => {
+          try {
+            const result = await executeChat(
+              buildSiteRuntime(environment, repositories, configuration),
+              owner,
+              input,
+              requestId,
+              runId,
+              threadId,
+              { onProgress: (event) => send('progress', event) },
+            );
+            send('result', result);
+          } catch (error) {
+            send('error', errorInfo(error, requestId).body);
+          } finally {
+            controller.close();
+          }
+        })();
       },
     });
     return new Response(stream, {
       status: 200,
       headers: {
         'content-type': 'text/event-stream; charset=utf-8',
-        'cache-control': 'no-store',
+        'cache-control': 'no-store, no-transform',
         'x-request-id': requestId,
       },
     });
