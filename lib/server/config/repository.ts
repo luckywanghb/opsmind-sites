@@ -3,7 +3,7 @@ import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types'
 import {
   CONFIG_CONTRACT_VERSION,
   CONFIG_SNAPSHOT_SCHEMA_VERSION,
-  DEEPSEEK_ACTIVE_MODEL_ID,
+  DEEPSEEK_MODEL_IDS,
   type ConfigActionResponse,
   type ConfigDraft,
   type ConfigDraftContent,
@@ -183,19 +183,12 @@ function previewSnapshotFromRow(row: Row): ConfigVersionEntry {
 
 function draftFromRow(row: Row): ConfigDraft {
   try {
-    const draft = {
+    return {
       ...canonicalDraft({
         ...(canonicalDraftContent(parseJson(row.draft_json)) as ConfigDraftContent),
         revision: rowNumber(row, 'revision'),
         updatedAt: rowString(row, 'updated_at'),
       }),
-    };
-    return {
-      ...draft,
-      routes: Object.fromEntries(Object.entries(draft.routes).map(([profile, route]) => [
-        profile,
-        { ...route, model: DEEPSEEK_ACTIVE_MODEL_ID },
-      ])) as ConfigDraft['routes'],
     };
   } catch (error) {
     if (error instanceof ConfigError) throw new ConfigPersistenceError();
@@ -358,7 +351,7 @@ export class D1ConfigRepository implements ConfigRepository {
       active: cloneSnapshot(active),
       draft,
       versions,
-      allowedModels: [DEEPSEEK_ACTIVE_MODEL_ID],
+      allowedModels: DEEPSEEK_MODEL_IDS,
     };
   }
 

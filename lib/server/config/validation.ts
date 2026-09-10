@@ -2,7 +2,6 @@ import {
   CONFIG_MODEL_PROFILES,
   CONFIG_MODEL_TASKS,
   CONFIG_SNAPSHOT_SCHEMA_VERSION,
-  DEEPSEEK_ACTIVE_MODEL_ID,
   DEEPSEEK_MODEL_IDS,
   FEEDBACK_CLASSIFICATIONS,
   type ConfigDraft,
@@ -198,10 +197,7 @@ export function cloneDraftContent(content: ConfigDraftContent): ConfigDraftConte
   return {
     knowledgeDocuments: content.knowledgeDocuments.map((document) => ({ ...document })),
     prompts: { ...content.prompts },
-    routes: Object.fromEntries(CONFIG_MODEL_PROFILES.map((profile) => [profile, {
-      ...content.routes[profile],
-      model: DEEPSEEK_ACTIVE_MODEL_ID,
-    }])) as ConfigModelRoutes,
+    routes: Object.fromEntries(CONFIG_MODEL_PROFILES.map((profile) => [profile, { ...content.routes[profile] }])) as ConfigModelRoutes,
   };
 }
 
@@ -210,10 +206,7 @@ export function cloneSnapshot(snapshot: ConfigSnapshot): ConfigSnapshot {
     ...snapshot,
     knowledgeDocuments: snapshot.knowledgeDocuments.map((document) => ({ ...document })),
     prompts: { ...snapshot.prompts },
-    routes: Object.fromEntries(CONFIG_MODEL_PROFILES.map((profile) => [profile, {
-      ...snapshot.routes[profile],
-      model: DEEPSEEK_ACTIVE_MODEL_ID,
-    }])) as ConfigModelRoutes,
+    routes: Object.fromEntries(CONFIG_MODEL_PROFILES.map((profile) => [profile, { ...snapshot.routes[profile] }])) as ConfigModelRoutes,
   };
 }
 

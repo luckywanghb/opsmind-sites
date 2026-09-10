@@ -121,7 +121,7 @@ void test('owner scoped configuration uses CAS, immutable snapshots, restore, an
     const initial = await ownerA.read('config-owner-a');
     assert.equal(initial.active.versionId, BUILTIN_CONFIG_VERSION_ID);
     assert.equal(initial.draft.revision, 0);
-    assert.deepEqual(initial.allowedModels, ['deepseek-v4-flash']);
+    assert.deepEqual(initial.allowedModels, ['deepseek-v4-flash', 'deepseek-v4-pro']);
 
     const saved = await ownerA.saveDraft('config-owner-a', draftInput(0, 'first'));
     assert.equal(saved.revision, 1);
