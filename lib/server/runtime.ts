@@ -64,7 +64,7 @@ export interface SiteRepositories {
 
 export interface ExecuteChatHooks {
   /** Live node-level progress while the agent graph runs. */
-  onProgress?: (event: AgentProgressEvent) => void;
+  onProgress?: (event: AgentProgressEvent) => void | Promise<void>;
 }
 
 export interface RuntimeBuildOptions {
@@ -415,12 +415,21 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
     run = { ...run, sourceContext: safeSourceContext };
   }
   let result: { state: OpsAgentState; trace: TraceStep[]; reliabilityRecords: StructuredNodeInvocationRecord[] };
+  const progressEvents: AgentProgressEvent[] = [];
   try {
     const state = createInitialState({ threadId, message: input.message, identity, context: lease.context });
     result = await runAgentWithTrace(state, runtime.gateway, runtime.toolRegistry, {
       prompts: runtime.configuration?.prompts,
       useConfiguredProfiles: Boolean(runtime.configuration),
-      onProgress: hooks.onProgress,
+      onProgress: async (event) => {
+        progressEvents.push(event);
+        await runtime.repositories.runs.updateProgress?.({
+          runId,
+          userId: owner.userId,
+          eventsJson: JSON.stringify(progressEvents),
+        });
+        await hooks.onProgress?.(event);
+      },
     });
   } catch (error) {
     const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error), runtimeMetadata: mergeReliabilityMetadata(run.runtimeMetadata, readStructuredReliabilityRecords(error)) };

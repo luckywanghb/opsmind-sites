@@ -105,6 +105,13 @@ export function publicRunSummary(
 }
 
 export function publicRun(value: RunRecord): Record<string, unknown> {
+  let progress: unknown[] = [];
+  try {
+    const parsed = JSON.parse(value.runtimeMetadata.progress_events ?? '[]');
+    if (Array.isArray(parsed)) progress = parsed;
+  } catch {
+    progress = [];
+  }
   return {
     run_id: value.runId,
     request_id: value.requestId,
@@ -153,5 +160,6 @@ export function publicRun(value: RunRecord): Record<string, unknown> {
     duration_ms: value.durationMs,
     error_code: value.errorCode,
     runtime_metadata: value.runtimeMetadata,
+    progress,
   };
 }

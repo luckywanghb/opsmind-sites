@@ -391,7 +391,7 @@ export interface AgentProgressEvent {
 export interface AgentGraphOptions {
   prompts?: Partial<ConfigPromptMap>;
   /** Receives node start/completion/failure signals while the graph runs. */
-  onProgress?: (event: AgentProgressEvent) => void;
+  onProgress?: (event: AgentProgressEvent) => void | Promise<void>;
   /** Keep the legacy CHEAP trace/profile behavior for unconfigured test runtimes. */
   useConfiguredProfiles?: boolean;
   /** Internal safe attempt records collected for run metadata. */
@@ -417,13 +417,13 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
   ): ((state: GraphState) => Promise<GraphUpdate>) =>
     async (state: GraphState): Promise<GraphUpdate> => {
       if (!onProgress) return handler(state);
-      onProgress({ node, phase: 'started', detail: null });
+      await onProgress({ node, phase: 'started', detail: null });
       try {
         const update = await handler(state);
-        onProgress({ node, phase: 'completed', detail: progressDetail(node, update) });
+        await onProgress({ node, phase: 'completed', detail: progressDetail(node, update) });
         return update;
       } catch (error) {
-        onProgress({ node, phase: 'failed', detail: null });
+        await onProgress({ node, phase: 'failed', detail: null });
         throw error;
       }
     };

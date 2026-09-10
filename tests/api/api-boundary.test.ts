@@ -27,6 +27,7 @@ void test('chat input accepts the public snake_case contract and preserves finit
   assert.deepEqual(await parseChatInput(request), {
     message: '  设备工单现在是什么状态？  ',
     threadId: 'thread-api-test',
+    runId: null,
     sourceContext: {
       channel: 'api-test',
       user_id: 'untrusted-client-id',

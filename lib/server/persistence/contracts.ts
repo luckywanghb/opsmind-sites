@@ -149,6 +149,7 @@ export interface ThreadGetInput {
 
 export interface RunRepository {
   createStarted(run: RunRecord): Promise<void>;
+  updateProgress?(input: { runId: string; userId: string; eventsJson: string }): Promise<void>;
   finalizeSucceeded(input: { run: RunRecord }): Promise<void>;
   finalizeFailed(input: { run: RunRecord }): Promise<void>;
   get(input: RunGetInput): Promise<RunRecord | null>;

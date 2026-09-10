@@ -176,6 +176,7 @@ export interface UiRunDetail {
   errorCode: string | null;
   rawKeys: string[];
   recognized: boolean;
+  progressEvents: UiProgressEvent[];
 }
 
 export class UiApiError extends Error {
@@ -616,6 +617,7 @@ export function reduceProgressEvent(
 export interface SendChatOptions {
   signal?: AbortSignal;
   onProgress?: (event: UiProgressEvent) => void;
+  runId?: string;
 }
 
 function normalizeChatResponsePayload(payload: unknown): UiChatResponse {
@@ -740,8 +742,29 @@ export async function sendChat(
   threadId?: string,
   options: SendChatOptions = {},
 ): Promise<UiChatResponse> {
-  const body: { message: string; thread_id?: string } = { message };
+  const body: { message: string; thread_id?: string; run_id?: string } = { message };
   if (threadId) body.thread_id = threadId;
+  if (options.runId) body.run_id = options.runId;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let polling = false;
+  let seenProgress = 0;
+  if (options.runId && options.onProgress) {
+    pollTimer = setInterval(() => {
+      if (polling) return;
+      polling = true;
+      void getRunDetail(options.runId!)
+        .then((detail) => {
+          for (const event of detail.progressEvents.slice(seenProgress)) {
+            options.onProgress?.(event);
+          }
+          seenProgress = detail.progressEvents.length;
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          polling = false;
+        });
+    }, 350);
+  }
   let response: Response;
   try {
     response = await fetch('/api/v1/chat', {
@@ -755,6 +778,7 @@ export async function sendChat(
       signal: options.signal,
     });
   } catch (error) {
+    if (pollTimer) clearInterval(pollTimer);
     if (error instanceof UiApiError) throw error;
     throw new UiApiError('无法连接 OpsMind API，请确认服务已启动。', {
       code: 'API_UNAVAILABLE',
@@ -765,14 +789,23 @@ export async function sendChat(
   if (!contentType.includes('text/event-stream')) {
     // Tolerant fallback for a non-streaming deployment of the endpoint.
     const payload = await response.json().catch(() => null);
+    if (pollTimer) clearInterval(pollTimer);
     if (!response.ok) throw chatHttpError(payload, response.status);
     return normalizeChatResponsePayload(payload);
   }
   if (!response.ok) {
+    if (pollTimer) clearInterval(pollTimer);
     const payload = await response.json().catch(() => null);
     throw chatHttpError(payload, response.status);
   }
-  return readChatEventStream(response, options.onProgress);
+  try {
+    return await readChatEventStream(
+      response,
+      options.runId ? undefined : options.onProgress,
+    );
+  } finally {
+    if (pollTimer) clearInterval(pollTimer);
+  }
 }
 
 export function normalizeRunDetail(
@@ -837,12 +870,23 @@ export function normalizeRunDetail(
     'runtime_metadata',
     'runtimeMetadata',
     'preview',
+    'progress',
   ]);
 
   const runtimeMetadata = readSnakeOrCamel(
     value,
     'runtime_metadata',
     'runtimeMetadata',
+  );
+
+  const progressEvents = arrayValue(value.progress).flatMap((event) =>
+    isObject(event) && typeof event.node === 'string'
+      ? [{
+          node: event.node,
+          phase: stringValue(event.phase) ?? 'started',
+          detail: nullableString(event.detail),
+        } satisfies UiProgressEvent]
+      : [],
   );
 
   return {
@@ -897,6 +941,7 @@ export function normalizeRunDetail(
     ),
     rawKeys: Object.keys(value),
     recognized: Object.keys(value).every((key) => knownKeys.has(key)),
+    progressEvents,
   };
 }
 

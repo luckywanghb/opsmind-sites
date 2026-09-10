@@ -243,6 +243,22 @@ export class D1RunRepository implements RunRepository {
     }
   }
 
+  async updateProgress(input: { runId: string; userId: string; eventsJson: string }): Promise<void> {
+    try {
+      const result = await prepare(
+        this.db,
+        `UPDATE agent_runs
+         SET runtime_metadata_json = json_set(runtime_metadata_json, '$.progress_events', ?)
+         WHERE run_id = ? AND owner_user_id = ? AND lifecycle_status = 'STARTED'`,
+        [input.eventsJson, input.runId, input.userId],
+      ).run();
+      rowChanges([result], 0, 1);
+    } catch (error) {
+      if (error instanceof RunPersistenceError) throw error;
+      throw new RunPersistenceError();
+    }
+  }
+
   async finalizeSucceeded(input: { run: RunRecord }): Promise<void> {
     await this.finalize(input.run, 'SUCCEEDED');
   }

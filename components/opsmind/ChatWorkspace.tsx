@@ -937,7 +937,9 @@ export function ChatWorkspace() {
       setRunLoadingId(null);
 
       try {
+        const clientRunId = crypto.randomUUID();
         const response = await sendChat(message, requestThreadId ?? undefined, {
+          runId: clientRunId,
           onProgress: (event) => {
             if (!isCurrentConversationView(view, currentConversationView()))
               return;

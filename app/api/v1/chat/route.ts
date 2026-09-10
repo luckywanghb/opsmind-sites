@@ -29,7 +29,7 @@ export async function POST(request: Request): Promise<Response> {
     const configuration = repositories.config
       ? await repositories.config.getActiveSnapshot(owner.userId)
       : undefined;
-    const runId = newRunId();
+    const runId = input.runId ?? newRunId();
     if (!wantsEventStream(request)) {
       const result = await executeChat(
         buildSiteRuntime(environment, repositories, configuration),

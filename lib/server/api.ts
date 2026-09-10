@@ -38,6 +38,7 @@ export function newThreadId(): string {
 export interface ChatInput {
   message: string;
   threadId: string | null;
+  runId: string | null;
   sourceContext: JsonObject;
 }
 
@@ -60,13 +61,16 @@ export async function parseChatInput(request: Request): Promise<ChatInput> {
     throw new ApiError(422, 'REQUEST_VALIDATION_FAILED', '请求格式无法识别。');
   }
   if (!isRecord(payload)) throw new ApiError(422, 'REQUEST_VALIDATION_FAILED', '请求必须是 JSON 对象。');
-  const allowed = new Set(['message', 'thread_id', 'source_context']);
+  const allowed = new Set(['message', 'thread_id', 'run_id', 'source_context']);
   if (Object.keys(payload).some((key) => !allowed.has(key))) throw new ApiError(422, 'REQUEST_VALIDATION_FAILED', '请求包含不支持的字段。');
   if (typeof payload.message !== 'string' || payload.message.length < 1 || payload.message.length > MAX_MESSAGE_LENGTH || isBlankOrFormatOnly(payload.message)) {
     throw new ApiError(422, 'REQUEST_VALIDATION_FAILED', 'message 必须是非空文本。');
   }
   if (payload.thread_id !== undefined && payload.thread_id !== null && (typeof payload.thread_id !== 'string' || payload.thread_id.length < 1 || payload.thread_id.length > MAX_THREAD_ID_LENGTH || !payload.thread_id.trim())) {
     throw new ApiError(422, 'REQUEST_VALIDATION_FAILED', 'thread_id 无效。');
+  }
+  if (payload.run_id !== undefined && payload.run_id !== null && (typeof payload.run_id !== 'string' || payload.run_id.length < 1 || payload.run_id.length > MAX_THREAD_ID_LENGTH || !payload.run_id.trim())) {
+    throw new ApiError(422, 'REQUEST_VALIDATION_FAILED', 'run_id 无效。');
   }
   let sourceContext: JsonObject;
   try {
@@ -77,6 +81,7 @@ export async function parseChatInput(request: Request): Promise<ChatInput> {
   return {
     message: payload.message,
     threadId: payload.thread_id === undefined || payload.thread_id === null ? null : payload.thread_id,
+    runId: payload.run_id === undefined || payload.run_id === null ? null : payload.run_id,
     sourceContext,
   };
 }
