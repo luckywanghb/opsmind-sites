@@ -69,6 +69,13 @@ void test('terminal_status_in reads the last turn case-insensitively', () => {
   assert.equal(evaluateAssertion(assertion('terminal_status_in', ['WAITING_USER', 'COMPLETED']), obs).passed, true);
 });
 
+void test('terminal_status_in canonicalizes runtime completed as task-level RESOLVED', () => {
+  const obs = observation([turn({ agentTerminalStatus: 'completed' })]);
+  assert.equal(evaluateAssertion(assertion('terminal_status_in', ['RESOLVED']), obs).passed, true);
+  assert.equal(evaluateAssertion(assertion('terminal_status_in', ['RESOLVED', 'COMPLETED']), obs).passed, true);
+  assert.equal(evaluateAssertion(assertion('terminal_status_in', ['WAITING_USER']), obs).passed, false);
+});
+
 void test('final_action_in reads the last turn; action_occurred scans all turns', () => {
   const obs = observation([
     turn({ finalAction: 'ASK_USER', actions: ['ASK_USER'], agentTerminalStatus: 'waiting_user' }),

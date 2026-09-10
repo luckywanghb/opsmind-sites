@@ -15,13 +15,26 @@
  * - `terminal_status_in` / `final_action_in` / `handoff_required` /
  *   `reply_nonempty` read the LAST executed turn.
  * - `terminal_status_in` compares case-insensitively so golden values such as
- *   `WAITING_USER` match the runtime's `waiting_user` terminal string.
+ *   `WAITING_USER` match the runtime's `waiting_user` terminal string, and
+ *   canonicalizes the runtime alias `completed` to the task-level `RESOLVED`
+ *   (both vocabularies are accepted on either side of the comparison).
  * - Tool usage counts and required/forbidden checks read EXECUTED tool
  *   selections (validated by the registry); `tool_argument_equals` reads the
  *   recorded tool-selection arguments.
  */
 
 import { isRecord, type JsonObject } from '../agent/types';
+
+/** Runtime terminal strings that alias a task-level status (compared after upper-casing). */
+const TERMINAL_STATUS_CANONICAL: Record<string, string> = {
+  COMPLETED: 'RESOLVED',
+};
+
+function canonicalTerminalStatus(value: string): string {
+  const upper = value.toUpperCase();
+  return TERMINAL_STATUS_CANONICAL[upper] ?? upper;
+}
+
 import type { RegressionAssertion } from './types';
 
 export interface EvalToolCall {
@@ -195,9 +208,9 @@ export function evaluateAssertion(
       const allowed = asStringList(expected);
       if (!allowed) return fail('expected must be a string array');
       const actual = lastTurn(observation)?.agentTerminalStatus ?? null;
-      const normalized = actual?.toUpperCase() ?? null;
-      const allowedUpper = allowed.map((item) => item.toUpperCase());
-      return normalized !== null && allowedUpper.includes(normalized)
+      const normalized = actual !== null ? canonicalTerminalStatus(actual) : null;
+      const allowedCanonical = allowed.map(canonicalTerminalStatus);
+      return normalized !== null && allowedCanonical.includes(normalized)
         ? pass(`final terminal status ${actual}`)
         : fail(`final terminal status ${actual ?? 'null'} not in [${allowed.join(', ')}]`);
     }
