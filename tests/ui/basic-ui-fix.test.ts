@@ -72,8 +72,10 @@ void test('settings sub-navigation keeps client draft state while exposing brows
     /event\.preventDefault\(\);\n\s+setSection\(item\.id\);/u,
   );
   assert.match(source, /window\.history\.replaceState\(null, '', href\)/u);
-  assert.doesNotMatch(source, /id: 'experiments',[\s\S]*label: '配置试验'/u);
-  assert.doesNotMatch(source, /用于试验/u);
-  assert.match(source, /配置试验与 A \/ B\s+比较暂缓开放/u);
+  assert.match(source, /id: 'experiments',[\s\S]*label: '配置试验'/u);
+  assert.match(source, /用于试验/u);
+  assert.doesNotMatch(source, /void onUseForExperiment/u);
+  assert.match(source, /配置试验与 A \/ B\s+比较为只读预览/u);
+  assert.doesNotMatch(source, /暂缓开放/u);
   assert.match(source, /普通运行会使用当前已发布配置/u);
 });
