@@ -744,6 +744,7 @@ void test('executeChat persists grounding as the final category after format rec
           D1_OWNER,
           {
             message: 'WO20260001 现在卡在哪个节点？',
+            runId: null,
             threadId: 'format-reliability-d1-grounding-thread',
             sourceContext: {
               channel: 'independent-format-reliability-d1',
@@ -823,6 +824,7 @@ void test('executeChat persists safe correction attempts in an isolated D1 succe
       D1_OWNER,
       {
         message: 'WO20260001 现在卡在哪个节点？',
+        runId: null,
         threadId: 'format-reliability-d1-success-thread',
         sourceContext: {
           channel: 'independent-format-reliability-d1',
@@ -880,6 +882,7 @@ void test('executeChat keeps the original failed run and safe attempt metadata a
           D1_OWNER,
           {
             message: 'WO20260001 现在卡在哪个节点？',
+            runId: null,
             threadId: 'format-reliability-d1-failed-thread',
             sourceContext: {
               channel: 'independent-format-reliability-d1',
@@ -950,6 +953,7 @@ void test('executeChat bounds persisted metadata when two nodes spend the run bu
           D1_OWNER,
           {
             message: 'WO20260001 现在卡在哪个节点？',
+            runId: null,
             threadId: 'format-reliability-d1-budget-thread',
             sourceContext: {
               channel: 'independent-format-reliability-d1',

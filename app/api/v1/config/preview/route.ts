@@ -42,6 +42,7 @@ export async function POST(request: Request): Promise<Response> {
     const chatInput: ChatInput = {
       message: input.message,
       threadId,
+      runId,
       sourceContext: (input.sourceContext ?? {}) as ChatInput['sourceContext'],
     };
     const result = await executeChat(

@@ -208,7 +208,7 @@ void test('preview snapshot remains readable after draft changes and a failed pr
     );
     runtime.gateway = new ModelGateway({ routes, providers: { 'preview-failure-test': provider } });
     await assert.rejects(
-      executeChat(runtime, owner, { message: '预览失败测试', threadId: 'preview-failure-thread', sourceContext: {} }, 'preview-failure-request', 'preview-failure-run', 'preview-failure-thread'),
+      executeChat(runtime, owner, { message: '预览失败测试', threadId: 'preview-failure-thread', runId: null, sourceContext: {} }, 'preview-failure-request', 'preview-failure-run', 'preview-failure-thread'),
       (error: unknown) => (error as { code?: string }).code === 'MODEL_INVOCATION_FAILED',
     );
     const failed = await repositories.runs.getRun({ runId: 'preview-failure-run', userId: owner.userId });
@@ -308,7 +308,7 @@ void test('a configured snapshot reaches knowledge tools, business prompts, and 
       published.active,
     );
     runtime.gateway = new ModelGateway({ routes, providers: { 'runtime-config-test': provider } });
-    const input: ChatInput = { message: 'CUSTOM_SNAPSHOT_TOKEN 怎么处理？', threadId: 'runtime-config-thread', sourceContext: {} };
+    const input: ChatInput = { message: 'CUSTOM_SNAPSHOT_TOKEN 怎么处理？', threadId: 'runtime-config-thread', runId: null, sourceContext: {} };
     await executeChat(runtime, owner, input, 'runtime-config-request', 'runtime-config-run', 'runtime-config-thread');
     const run = await repositories.runs.getRun({ runId: 'runtime-config-run', userId: owner.userId });
     assert.ok(run);

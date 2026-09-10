@@ -32,6 +32,7 @@ const OWNER: OwnerIdentity = {
 const INPUT: ChatInput = {
   message: '查询 WO20260001',
   threadId: null,
+  runId: null,
   sourceContext: { channel: 'runtime-test' },
 };
 
@@ -80,7 +81,22 @@ function gateway(provider: ModelProvider): ModelGateway {
   return new ModelGateway({ routes, providers: { 'runtime-test': provider } });
 }
 
-function repositories(): {
+interface PersistenceCapture {
+  progressSnapshots: AgentProgressEvent[][];
+  finalized: RunRecord[];
+}
+
+function capture(): PersistenceCapture {
+  return { progressSnapshots: [], finalized: [] };
+}
+
+function persistedProgress(run: RunRecord): AgentProgressEvent[] {
+  return JSON.parse(
+    run.runtimeMetadata.progress_events ?? '[]',
+  ) as AgentProgressEvent[];
+}
+
+function repositories(captured?: PersistenceCapture): {
   conversations: ConversationRepository;
   runs: RunRepository;
 } {
@@ -112,8 +128,17 @@ function repositories(): {
   };
   const runs: RunRepository = {
     createStarted: async () => undefined,
-    finalizeSucceeded: async () => undefined,
-    finalizeFailed: async () => undefined,
+    updateProgress: async (input) => {
+      captured?.progressSnapshots.push(
+        JSON.parse(input.eventsJson) as AgentProgressEvent[],
+      );
+    },
+    finalizeSucceeded: async (input) => {
+      captured?.finalized.push(input.run);
+    },
+    finalizeFailed: async (input) => {
+      captured?.finalized.push(input.run);
+    },
     get: async () => null as RunRecord | null,
     getRun: async () => null as RunRecord | null,
     list: async (): Promise<RunRecordSummary[]> => [],
@@ -131,11 +156,14 @@ function repositories(): {
   return { conversations, runs };
 }
 
-function runtime(provider: ModelProvider): SiteRuntime {
+function runtime(
+  provider: ModelProvider,
+  captured?: PersistenceCapture,
+): SiteRuntime {
   return {
     gateway: gateway(provider),
     toolRegistry: new ToolRegistry(),
-    repositories: repositories(),
+    repositories: repositories(captured),
     environment: {},
   };
 }
@@ -162,7 +190,9 @@ void test('executeChat emits ordered live node progress with tool and action det
       'run-runtime-test',
       'thread-runtime-test',
       {
-        onProgress: (event) => events.push(event),
+        onProgress: (event) => {
+          events.push(event);
+        },
       },
     ),
   );
@@ -206,4 +236,84 @@ void test('progress hook is optional and omitted hooks keep behavior unchanged',
       'thread-runtime-test',
     ),
   );
+});
+
+void test('node progress is persisted cumulatively and survives the failed terminal write', async () => {
+  const provider = new MockModelProvider([
+    understanding(),
+    decision('SEARCH'),
+    selection(),
+    review(),
+    decision('REPLY'),
+    // Terminal structured-output failure at generate_response.
+    {},
+    {},
+  ]);
+  const captured = capture();
+  await assert.rejects(() =>
+    executeChat(
+      runtime(provider, captured),
+      OWNER,
+      INPUT,
+      'request-runtime-test',
+      'run-runtime-test',
+      'thread-runtime-test',
+    ),
+  );
+
+  // Every node start/complete/fail was persisted the moment it happened, as a
+  // cumulative snapshot of the events seen so far.
+  assert.equal(captured.progressSnapshots.length, 14);
+  for (const [index, snapshot] of captured.progressSnapshots.entries()) {
+    assert.equal(snapshot.length, index + 1);
+  }
+  const last = captured.progressSnapshots.at(-1);
+  assert.deepEqual(last?.at(-1), {
+    node: 'generate_response',
+    phase: 'failed',
+    detail: null,
+  });
+
+  // The terminal finalize rewrites runtime_metadata wholesale; the persisted
+  // progress history must still be there afterwards (refresh recovery).
+  assert.equal(captured.finalized.length, 1);
+  const [failed] = captured.finalized;
+  assert.equal(failed.lifecycleStatus, 'FAILED');
+  assert.deepEqual(persistedProgress(failed), last);
+});
+
+void test('node progress is persisted on the success path and kept on the terminal record', async () => {
+  const provider = new MockModelProvider([
+    understanding(),
+    {
+      action: 'END_CONVERSATION',
+      goal: 'bounded test goal',
+      rationale: 'bounded test rationale',
+    },
+  ]);
+  const captured = capture();
+  await executeChat(
+    runtime(provider, captured),
+    OWNER,
+    INPUT,
+    'request-runtime-test',
+    'run-runtime-test',
+    'thread-runtime-test',
+  );
+
+  assert.deepEqual(
+    captured.progressSnapshots.at(-1)?.map((event) => [event.node, event.phase]),
+    [
+      ['understand_request', 'started'],
+      ['understand_request', 'completed'],
+      ['decide_action', 'started'],
+      ['decide_action', 'completed'],
+      ['close_conversation', 'started'],
+      ['close_conversation', 'completed'],
+    ],
+  );
+  assert.equal(captured.finalized.length, 1);
+  const [succeeded] = captured.finalized;
+  assert.equal(succeeded.lifecycleStatus, 'SUCCEEDED');
+  assert.deepEqual(persistedProgress(succeeded), captured.progressSnapshots.at(-1));
 });

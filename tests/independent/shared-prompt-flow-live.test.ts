@@ -1463,6 +1463,7 @@ async function runOne(
       {
         message,
         threadId,
+        runId,
         sourceContext: {
           channel: 'independent-shared-prompt-live-node',
           user_id: 'spoofed-client-user',

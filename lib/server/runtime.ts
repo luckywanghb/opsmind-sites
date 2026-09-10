@@ -416,6 +416,14 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
   }
   let result: { state: OpsAgentState; trace: TraceStep[]; reliabilityRecords: StructuredNodeInvocationRecord[] };
   const progressEvents: AgentProgressEvent[] = [];
+  // `finalize` rewrites the whole runtime_metadata_json column from the
+  // in-memory record, which would discard the progress events that
+  // `updateProgress` merged in while the run was live.  Carry them onto the
+  // terminal record so a refresh still sees the full node history.
+  const terminalProgressMetadata = (): Record<string, string> =>
+    progressEvents.length > 0
+      ? { progress_events: JSON.stringify(progressEvents) }
+      : {};
   try {
     const state = createInitialState({ threadId, message: input.message, identity, context: lease.context });
     result = await runAgentWithTrace(state, runtime.gateway, runtime.toolRegistry, {
@@ -432,7 +440,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
       },
     });
   } catch (error) {
-    const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error), runtimeMetadata: mergeReliabilityMetadata(run.runtimeMetadata, readStructuredReliabilityRecords(error)) };
+    const failed: RunRecord = { ...run, lifecycleStatus: 'FAILED', completedAt: now(), durationMs: durationMs(startedAt), errorCode: errorCode(error), steps: safeSteps(error), runtimeMetadata: { ...mergeReliabilityMetadata(run.runtimeMetadata, readStructuredReliabilityRecords(error)), ...terminalProgressMetadata() } };
     try {
       await runtime.repositories.runs.finalizeFailed({ run: failed });
     } catch (persistenceError) {
@@ -448,7 +456,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
     Object.assign(mapped, { status: errorCode(error).startsWith('MODEL_') ? 502 : 500, code: errorCode(error), runId });
     throw mapped;
   }
-  const reliabilityMetadata = mergeReliabilityMetadata(run.runtimeMetadata, result.reliabilityRecords);
+  const reliabilityMetadata = { ...mergeReliabilityMetadata(run.runtimeMetadata, result.reliabilityRecords), ...terminalProgressMetadata() };
   const response = publicResponse({ state: result.state, trace: runSteps(result.trace) }, requestId, runId, threadId);
   const succeeded: RunRecord = {
     ...run,

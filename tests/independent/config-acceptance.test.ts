@@ -747,6 +747,7 @@ void test('configured preview uses draft knowledge, business prompts, allowliste
       {
         message: 'CUSTOM_SNAPSHOT_TOKEN 怎么处理？',
         threadId: 'independent-preview-thread',
+        runId: null,
         sourceContext: { channel: 'preview', site_id: 'PreviewSite' },
       },
       'independent-preview-request',
@@ -889,6 +890,7 @@ void test('configured production chat failure keeps version provenance and a que
         {
           message: '自定义配置失败路径',
           threadId: 'configured-failure-thread',
+          runId: null,
           sourceContext: { channel: 'independent-failure' },
         },
         'configured-failure-request',

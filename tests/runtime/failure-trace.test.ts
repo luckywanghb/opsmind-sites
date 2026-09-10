@@ -34,6 +34,7 @@ const OWNER: OwnerIdentity = {
 const INPUT: ChatInput = {
   message: '查询 WO20260001',
   threadId: null,
+  runId: null,
   sourceContext: { channel: 'runtime-test' },
 };
 

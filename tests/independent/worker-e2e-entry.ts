@@ -171,7 +171,7 @@ async function runChat(request: Request, env: WorkerEnv): Promise<Response> {
   const result = await executeChat(
     runtime,
     OWNER,
-    { message, threadId, sourceContext: sourceContext(payload.source_context) },
+    { message, threadId, runId, sourceContext: sourceContext(payload.source_context) },
     requestId,
     runId,
     threadId,

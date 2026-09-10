@@ -145,6 +145,7 @@ function runProjection(response: UiChatResponse): UiRunDetail {
     errorCode: null,
     rawKeys: ['chat response'],
     recognized: true,
+    progressEvents: [],
   };
 }
 
