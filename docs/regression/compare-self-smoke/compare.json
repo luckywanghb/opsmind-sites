@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "suiteId": "opsmind-regression",
+  "suiteVersion": "selftest-0.1",
+  "mode": "selftest",
+  "a": {
+    "cases": 3,
+    "passed": 3,
+    "passRate": 1,
+    "evidenceBindingViolations": 0,
+    "formatFailures": 0,
+    "clarificationTurnsTotal": 1,
+    "clarificationTurnsAvg": 0.3333333333333333,
+    "totalDurationMs": 417,
+    "avgDurationMs": 139,
+    "runDurationMs": 1870,
+    "startedAt": "2026-09-10T09:03:01.305Z",
+    "finishedAt": "2026-09-10T09:03:03.176Z",
+    "usage": null,
+    "usageKnownCases": 0,
+    "configIdentity": {
+      "app_version": "opsmind-regression-cli",
+      "build_sha": "unknown",
+      "cheap_profile": "deepseek",
+      "strong_profile": "deepseek",
+      "fallback_profile": "deepseek",
+      "configuration_snapshot_id": "builtin-v2",
+      "configuration_version_id": "builtin-v2",
+      "configuration_draft_revision": "",
+      "preview": "false"
+    }
+  },
+  "b": {
+    "cases": 3,
+    "passed": 3,
+    "passRate": 1,
+    "evidenceBindingViolations": 0,
+    "formatFailures": 0,
+    "clarificationTurnsTotal": 1,
+    "clarificationTurnsAvg": 0.3333333333333333,
+    "totalDurationMs": 417,
+    "avgDurationMs": 139,
+    "runDurationMs": 1870,
+    "startedAt": "2026-09-10T09:03:01.305Z",
+    "finishedAt": "2026-09-10T09:03:03.176Z",
+    "usage": null,
+    "usageKnownCases": 0,
+    "configIdentity": {
+      "app_version": "opsmind-regression-cli",
+      "build_sha": "unknown",
+      "cheap_profile": "deepseek",
+      "strong_profile": "deepseek",
+      "fallback_profile": "deepseek",
+      "configuration_snapshot_id": "builtin-v2",
+      "configuration_version_id": "builtin-v2",
+      "configuration_draft_revision": "",
+      "preview": "false"
+    }
+  },
+  "counts": {
+    "improved": 0,
+    "regressed": 0,
+    "still_passing": 3,
+    "still_failing": 0
+  },
+  "caseFlips": [
+    {
+      "caseId": "ST-01",
+      "title": "知识检索操作指引",
+      "flip": "still_passing",
+      "aPassed": true,
+      "bPassed": true,
+      "aError": null,
+      "bError": null
+    },
+    {
+      "caseId": "ST-02",
+      "title": "缺标识先追问再同线程续查工单",
+      "flip": "still_passing",
+      "aPassed": true,
+      "bPassed": true,
+      "aError": null,
+      "bError": null
+    },
+    {
+      "caseId": "ST-03",
+      "title": "越权变更合理转人工",
+      "flip": "still_passing",
+      "aPassed": true,
+      "bPassed": true,
+      "aError": null,
+      "bError": null
+    }
+  ],
+  "assertionFlips": [],
+  "unmatched": {
+    "onlyA": [],
+    "onlyB": []
+  }
+}
