@@ -252,6 +252,7 @@ function legacyCheckpoint(runId: string, threadId: string): RecentCheckpoint {
     lastAssistantMessage: '旧回答',
     latestRunId: runId,
         troubleshooting: null,
+    handoff: null,
         updatedAt: '2026-09-08T00:00:00.010Z',
   };
 }

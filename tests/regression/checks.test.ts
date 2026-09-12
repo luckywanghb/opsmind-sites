@@ -31,6 +31,7 @@ function turn(overrides: Partial<EvalTurnRecord> = {}): EvalTurnRecord {
     durationMs: 5,
     errorCode: null,
     troubleshooting: null,
+    handoffDocument: null,
     ...overrides,
   };
 }

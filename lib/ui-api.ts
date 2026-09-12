@@ -72,6 +72,50 @@ export interface UiEvidence {
 export interface UiHandoff {
   required: boolean;
   summary: string | null;
+  /** MVP2.1: 结构化交接材料（存在时可复制/导出/补充）。 */
+  document: UiHandoffDocument | null;
+}
+
+/** MVP2.1 交接材料关键事实（来源由系统装订）。 */
+export interface UiHandoffFact {
+  statement: string;
+  source: 'SYSTEM_EVIDENCE' | 'USER_OBSERVATION' | 'UNVERIFIED' | (string & {});
+  evidenceId: string | null;
+  runId: string | null;
+  stepIndex: number | null;
+}
+
+export interface UiHandoffStep {
+  stepIndex: number;
+  stepId: string;
+  title: string;
+  observationOutcome: string | null;
+  observationText: string | null;
+  resolution: string | null;
+}
+
+export interface UiHandoffSupplement {
+  impactScope: string | null;
+  contact: string | null;
+  expectedBy: string | null;
+  notes: string | null;
+  updatedAt: string;
+}
+
+/** 结构化交接材料（已生成，未提交外部渠道）。 */
+export interface UiHandoffDocument {
+  handoffId: string;
+  threadId: string | null;
+  runId: string;
+  status: string;
+  createdAt: string;
+  problemDescription: string;
+  impactObjects: string[];
+  confirmedFacts: UiHandoffFact[];
+  stepsTaken: UiHandoffStep[];
+  unknowns: string[];
+  suggestedNextSteps: string[];
+  userSupplement: UiHandoffSupplement | null;
 }
 
 /** MVP2.0 排查会话投影（服务端从锁定的 SOP 版本解析当前步骤）。 */
@@ -191,6 +235,8 @@ export interface UiThreadDetail {
   turns: UiTurn[];
   /** MVP2.0: 恢复中的排查会话（来自会话 checkpoint）。 */
   troubleshooting: UiTroubleshooting | null;
+  /** MVP2.1: 已生成的交接材料（刷新后仍可见）。 */
+  handoff: UiHandoffDocument | null;
 }
 
 /**
@@ -386,11 +432,89 @@ function normalizeDecision(value: unknown): UiDecision {
   };
 }
 
+function normalizeHandoffFact(value: unknown): UiHandoffFact | null {
+  if (!isObject(value)) return null;
+  const statement = stringValue(value.statement);
+  if (!statement?.trim()) return null;
+  return {
+    statement,
+    source: stringValue(value.source) ?? 'UNVERIFIED',
+    evidenceId: nullableString(readSnakeOrCamel(value, 'evidence_id', 'evidenceId')),
+    runId: nullableString(readSnakeOrCamel(value, 'run_id', 'runId')),
+    stepIndex: numberValue(readSnakeOrCamel(value, 'step_index', 'stepIndex')),
+  };
+}
+
+function normalizeHandoffStep(value: unknown): UiHandoffStep | null {
+  if (!isObject(value)) return null;
+  const title = stringValue(value.title);
+  const stepIndex = numberValue(readSnakeOrCamel(value, 'step_index', 'stepIndex'));
+  if (!title?.trim() || stepIndex === null) return null;
+  return {
+    stepIndex,
+    stepId: stringValue(readSnakeOrCamel(value, 'step_id', 'stepId')) ?? '',
+    title,
+    observationOutcome: nullableString(readSnakeOrCamel(value, 'observation_outcome', 'observationOutcome')),
+    observationText: nullableString(readSnakeOrCamel(value, 'observation_text', 'observationText')),
+    resolution: nullableString(value.resolution),
+  };
+}
+
+function normalizeHandoffSupplement(value: unknown): UiHandoffSupplement | null {
+  if (!isObject(value)) return null;
+  return {
+    impactScope: nullableString(readSnakeOrCamel(value, 'impact_scope', 'impactScope')),
+    contact: nullableString(value.contact),
+    expectedBy: nullableString(readSnakeOrCamel(value, 'expected_by', 'expectedBy')),
+    notes: nullableString(value.notes),
+    updatedAt: stringValue(readSnakeOrCamel(value, 'updated_at', 'updatedAt')) ?? '',
+  };
+}
+
+export function normalizeHandoffDocument(value: unknown): UiHandoffDocument | null {
+  if (!isObject(value)) return null;
+  const problemDescription = stringValue(readSnakeOrCamel(value, 'problem_description', 'problemDescription'));
+  const runId = stringValue(readSnakeOrCamel(value, 'run_id', 'runId'));
+  const createdAt = stringValue(readSnakeOrCamel(value, 'created_at', 'createdAt'));
+  const handoffId = stringValue(readSnakeOrCamel(value, 'handoff_id', 'handoffId'));
+  if (!problemDescription?.trim() || !runId || !createdAt || !handoffId) return null;
+  return {
+    handoffId,
+    threadId: nullableString(readSnakeOrCamel(value, 'thread_id', 'threadId')),
+    runId,
+    status: stringValue(value.status) ?? 'GENERATED',
+    createdAt,
+    problemDescription,
+    impactObjects: arrayValue(readSnakeOrCamel(value, 'impact_objects', 'impactObjects')).flatMap((item) => {
+      const text = stringValue(item);
+      return text?.trim() ? [text] : [];
+    }),
+    confirmedFacts: arrayValue(readSnakeOrCamel(value, 'confirmed_facts', 'confirmedFacts')).flatMap((item) => {
+      const fact = normalizeHandoffFact(item);
+      return fact ? [fact] : [];
+    }),
+    stepsTaken: arrayValue(readSnakeOrCamel(value, 'steps_taken', 'stepsTaken')).flatMap((item) => {
+      const step = normalizeHandoffStep(item);
+      return step ? [step] : [];
+    }),
+    unknowns: arrayValue(value.unknowns).flatMap((item) => {
+      const text = stringValue(item);
+      return text?.trim() ? [text] : [];
+    }),
+    suggestedNextSteps: arrayValue(readSnakeOrCamel(value, 'suggested_next_steps', 'suggestedNextSteps')).flatMap((item) => {
+      const text = stringValue(item);
+      return text?.trim() ? [text] : [];
+    }),
+    userSupplement: normalizeHandoffSupplement(value.user_supplement ?? value.userSupplement),
+  };
+}
+
 function normalizeHandoff(value: unknown): UiHandoff | null {
   if (!isObject(value)) return null;
   return {
     required: value.required === true,
     summary: nullableString(value.summary),
+    document: normalizeHandoffDocument(value.document),
   };
 }
 
@@ -605,7 +729,48 @@ export async function getThreadDetail(
     troubleshooting: normalizeTroubleshooting(
       isObject(payload.checkpoint) ? payload.checkpoint.troubleshooting : null,
     ),
+    handoff: normalizeHandoffDocument(
+      isObject(payload.checkpoint) ? payload.checkpoint.handoff : null,
+    ),
   };
+}
+
+/** MVP2.1: 用户补充修订交接材料（只写 userSupplement，不触碰系统摘要）。 */
+export async function updateHandoffSupplement(
+  threadId: string,
+  fields: {
+    impactScope?: string | null;
+    contact?: string | null;
+    expectedBy?: string | null;
+    notes?: string | null;
+  },
+): Promise<UiHandoffDocument> {
+  const payload = await requestJson(
+    `/api/v1/threads/${encodeURIComponent(threadId)}/handoff`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        impact_scope: fields.impactScope ?? null,
+        contact: fields.contact ?? null,
+        expected_by: fields.expectedBy ?? null,
+        notes: fields.notes ?? null,
+      }),
+    },
+  );
+  if (!isObject(payload) || !isObject(payload.handoff)) {
+    throw new UiApiError('交接材料更新结果无法识别。', {
+      code: 'INVALID_RESPONSE',
+      endpoint: '/api/v1/threads/:id/handoff',
+    });
+  }
+  const document = normalizeHandoffDocument(payload.handoff);
+  if (!document) {
+    throw new UiApiError('交接材料更新结果无法识别。', {
+      code: 'INVALID_RESPONSE',
+      endpoint: '/api/v1/threads/:id/handoff',
+    });
+  }
+  return document;
 }
 
 /** One live progress signal emitted by the streaming chat endpoint. */
@@ -632,7 +797,7 @@ export const NODE_PROGRESS_LABELS: Record<string, string> = {
   review_tool_result: '分析查询结果',
   generate_clarification: '组织追问',
   generate_response: '生成答复',
-  generate_handoff: '生成转人工说明',
+  generate_handoff: '生成交接材料',
   runtime_limit: '达到运行上限',
   close_conversation: '结束会话',
   sop_decide: '排查步骤决策',

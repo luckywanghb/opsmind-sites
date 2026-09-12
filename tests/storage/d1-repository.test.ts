@@ -76,7 +76,7 @@ function terminalRun(
     },
     decision: { action: 'REPLY', goal: 'persist result', rationale: 'test' },
     finalReply: '已完成',
-    handoff: { required: false, summary: null },
+    handoff: { required: false, summary: null, document: null },
     steps: Array.from({ length: stepCount }, (_, sequence) => ({
       sequence,
       node: `node-${sequence}`,
@@ -379,7 +379,7 @@ void test('D1 terminal child failure rolls back parent and children', async () =
       },
       decision: { action: 'REPLY', goal: 'status', rationale: 'source' },
       finalReply: 'source',
-      handoff: { required: false, summary: null },
+      handoff: { required: false, summary: null, document: null },
       steps: [
         {
           sequence: 0,

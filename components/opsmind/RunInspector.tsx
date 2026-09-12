@@ -46,7 +46,7 @@ const taskLabels: Record<string, string> = {
   TOOL_RESULT_REVIEW: '工具结果复核',
   CLARIFICATION: '澄清问题',
   RESPONSE_GENERATION: '结果与回复',
-  HANDOFF_GENERATION: '转人工说明',
+  HANDOFF_GENERATION: '交接材料生成',
   SOP_STEP_DECISION: '排查步骤决策',
 };
 
@@ -499,8 +499,12 @@ function InspectorBody({
           <ConfigurationSection configuration={run.configuration} />
           <EvidenceSection evidence={run.evidence} />
           {run.handoff?.required && (
-            <section className="opsmind-handoff" aria-label="转人工说明">
-              <span>需要人工继续处理</span>
+            <section className="opsmind-handoff" aria-label="交接材料">
+              <span>
+                {run.handoff.document
+                  ? '已生成交接材料（未提交外部渠道）'
+                  : '需要人工继续处理'}
+              </span>
               {run.handoff.summary && <p>{run.handoff.summary}</p>}
             </section>
           )}

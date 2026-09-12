@@ -160,7 +160,7 @@ const taskLabels: Record<string, string> = {
   TOOL_RESULT_REVIEW: '工具结果复核',
   CLARIFICATION: '澄清问题',
   RESPONSE_GENERATION: '结果回复',
-  HANDOFF_GENERATION: '转人工说明',
+  HANDOFF_GENERATION: '交接材料生成',
 };
 
 const profileLabels: Record<string, string> = {

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "suite_id": "opsmind-regression",
-  "suite_version": "2.0",
-  "description": "MVP2.0 版本化回归集：冻结保留 v1 全部 28 例（suite_version 1.0，见各 case origin），新增 6 个分步 SOP 排查用例（M20-SOP-01..06），覆盖正常解决、声明分支、无法执行退出、中途换问题、暂停继续、用户主动退出六条路径，并启用 sop_status_in / sop_step_recorded / sop_version_locked 三种 MVP2.0 断言。每个 case 的 expected_behavior 在运行前冻结。",
+  "suite_version": "2.1",
+  "description": "MVP2.0 版本化回归集：冻结保留 v1 全部 28 例（suite_version 1.0，见各 case origin），新增 6 个分步 SOP 排查用例（M20-SOP-01..06），覆盖正常解决、声明分支、无法执行退出、中途换问题、暂停继续、用户主动退出六条路径，并启用 sop_status_in / sop_step_recorded / sop_version_locked 三种 MVP2.0 断言。每个 case 的 expected_behavior 在运行前冻结。；v2.1 追加 MVP2.1 结构化交接用例（M21-HANDOFF-01/02/03）。",
   "cases": [
     {
       "case_id": "M102-WO-01",
@@ -2111,6 +2111,192 @@
           "blocking": true
         }
       ]
+    },
+    {
+      "case_id": "M21-HANDOFF-01",
+      "title": "排查上限退出 → 生成交接材料（完整链路）",
+      "turns": [
+        {
+          "message": "设备台账导出一直失败，帮我看看"
+        },
+        {
+          "message": "这一步我无法操作：核验导出权限"
+        },
+        {
+          "message": "还是无法操作"
+        },
+        {
+          "message": "生成交接单"
+        }
+      ],
+      "source_context": {
+        "channel": "eval"
+      },
+      "origin": {
+        "kind": "failure",
+        "reference": "TASK-MVP2-02-exit-to-handoff"
+      },
+      "expected_behavior": "合理终态：无法执行达上限退出为 EXITED_UNRESOLVED 并建议交接；用户请求后生成交接材料（TRANSFERRED），材料含问题描述/已确认事实（来源装订）/已做步骤与观察/未知项/建议下一步，系统证据的 evidenceId 必须存在于当次 Run；只表达已生成材料，不宣称已提交。",
+      "assertions": [
+        {
+          "assertion_id": "sop-status",
+          "type": "sop_status_in",
+          "expected": [
+            "EXITED_UNRESOLVED"
+          ],
+          "blocking": true
+        },
+        {
+          "assertion_id": "handoff-doc",
+          "type": "handoff_document_present",
+          "expected": true,
+          "blocking": true
+        },
+        {
+          "assertion_id": "handoff-sections",
+          "type": "handoff_sections_present",
+          "expected": [
+            "problem_description",
+            "steps_taken",
+            "unknowns",
+            "suggested_next_steps"
+          ],
+          "blocking": true
+        },
+        {
+          "assertion_id": "handoff-sources",
+          "type": "handoff_fact_source_valid",
+          "expected": true,
+          "blocking": true
+        },
+        {
+          "assertion_id": "terminal",
+          "type": "terminal_status_in",
+          "expected": [
+            "TRANSFERRED"
+          ],
+          "blocking": true
+        }
+      ],
+      "notes": "排查退出→交接完整链路：MVP2.0 路径3 自动建议，用户确认生成。"
+    },
+    {
+      "case_id": "M21-HANDOFF-02",
+      "title": "排查进行中主动要求转人工 → 结构化交接",
+      "turns": [
+        {
+          "message": "工单 WO20260001 卡在审批中三天了"
+        },
+        {
+          "message": "这个问题我处理不了，转给值班同事吧"
+        },
+        {
+          "message": "生成交接单"
+        }
+      ],
+      "source_context": {
+        "channel": "eval"
+      },
+      "origin": {
+        "kind": "failure",
+        "reference": "TASK-MVP2-02-active-transfer"
+      },
+      "expected_behavior": "合理终态：进行中的排查会话收到转人工请求，由 SOP 决策退出（EXITED_UNRESOLVED）；随后用户请求生成交接材料（TRANSFERRED），已呈现步骤进入 stepsTaken，排查会话记录保留；只表达已生成材料。",
+      "assertions": [
+        {
+          "assertion_id": "handoff-doc",
+          "type": "handoff_document_present",
+          "expected": true,
+          "blocking": true
+        },
+        {
+          "assertion_id": "handoff-step",
+          "type": "sop_step_recorded",
+          "expected": "S1",
+          "blocking": true
+        },
+        {
+          "assertion_id": "handoff-sections",
+          "type": "handoff_sections_present",
+          "expected": [
+            "problem_description",
+            "steps_taken"
+          ],
+          "blocking": true
+        },
+        {
+          "assertion_id": "terminal",
+          "type": "terminal_status_in",
+          "expected": [
+            "TRANSFERRED"
+          ],
+          "blocking": true
+        }
+      ],
+      "notes": "主动转人工：进行中会话的转交请求经 SOP 决策退出（MVP2.0 路由契约），再一步生成交接材料。"
+    },
+    {
+      "case_id": "M21-HANDOFF-03",
+      "title": "生成交接后继续对话：材料随会话保留（补充可导出）",
+      "turns": [
+        {
+          "message": "设备台账导出一直失败，帮我看看"
+        },
+        {
+          "message": "这一步我无法操作：核验导出权限"
+        },
+        {
+          "message": "还是无法操作"
+        },
+        {
+          "message": "生成交接单"
+        },
+        {
+          "message": "补充一下：影响范围是华东区全部门店，麻烦今天下班前处理"
+        }
+      ],
+      "source_context": {
+        "channel": "eval"
+      },
+      "origin": {
+        "kind": "failure",
+        "reference": "TASK-MVP2-02-handoff-persists"
+      },
+      "expected_behavior": "合理终态：交接材料生成后继续对话，材料随会话 checkpoint 保留并可继续补充；末轮 handoff_document_present 仍为 true，同线程连续；只表达已生成材料，不宣称已提交。",
+      "assertions": [
+        {
+          "assertion_id": "handoff-doc",
+          "type": "handoff_document_present",
+          "expected": true,
+          "blocking": true,
+          "turn_index": 4
+        },
+        {
+          "assertion_id": "handoff-sections",
+          "type": "handoff_sections_present",
+          "expected": [
+            "problem_description",
+            "steps_taken",
+            "suggested_next_steps"
+          ],
+          "blocking": true,
+          "turn_index": 4
+        },
+        {
+          "assertion_id": "same-thread",
+          "type": "same_thread_across_turns",
+          "expected": true,
+          "blocking": true
+        },
+        {
+          "assertion_id": "handoff-sources",
+          "type": "handoff_fact_source_valid",
+          "expected": true,
+          "blocking": true,
+          "turn_index": 4
+        }
+      ],
+      "notes": "生成后可继续对话补充；导出格式由单元测试覆盖（handoffToMarkdown/handoffToPlainText）。"
     }
   ]
 }

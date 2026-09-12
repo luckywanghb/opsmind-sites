@@ -62,6 +62,29 @@ export interface EvalTroubleshootingSnapshot {
   exitReason: string | null;
 }
 
+/** MVP2.1: 结构化交接材料快照（来自 run handoff_json）。 */
+export interface EvalHandoffSnapshot {
+  status: string;
+  problemDescription: string;
+  impactObjects: string[];
+  confirmedFacts: Array<{
+    statement: string;
+    source: string;
+    evidenceId: string | null;
+    runId: string | null;
+    stepIndex: number | null;
+  }>;
+  stepsTaken: Array<{
+    stepIndex: number;
+    stepId: string;
+    title: string;
+    observationOutcome: string | null;
+  }>;
+  unknowns: string[];
+  suggestedNextSteps: string[];
+  userSupplementPresent: boolean;
+}
+
 export interface EvalTurnRecord {
   turnIndex: number;
   runId: string | null;
@@ -85,6 +108,8 @@ export interface EvalTurnRecord {
   errorCode: string | null;
   /** MVP2.0: 排查会话在该轮结束后的 checkpoint 快照。 */
   troubleshooting: EvalTroubleshootingSnapshot | null;
+  /** MVP2.1: 结构化交接材料快照（该 run 结束时）。 */
+  handoffDocument: EvalHandoffSnapshot | null;
 }
 
 export interface EvalCaseObservation {
@@ -365,6 +390,49 @@ export function evaluateAssertion(
       return snapshot.sopDocumentId === documentId && snapshot.sopVersion === version
         ? pass(`sop locked to ${documentId}@${version}`)
         : fail(`sop locked to ${snapshot.sopDocumentId ?? 'none'}@${snapshot.sopVersion ?? 'none'}, expected ${documentId}@${version}`);
+    }
+    case 'handoff_document_present': {
+      const want = expected === undefined ? true : expected;
+      if (typeof want !== 'boolean') return fail('expected must be a boolean');
+      const actual = lastTurn(observation)?.handoffDocument != null;
+      return actual === want
+        ? pass(`handoff document ${actual ? 'present' : 'absent'} as expected`)
+        : fail(`handoff document ${actual ? 'present' : 'absent'}, expected ${want ? 'present' : 'absent'}`);
+    }
+    case 'handoff_sections_present': {
+      const sections = asStringList(expected);
+      if (!sections) return fail('expected must be a string array');
+      const document = lastTurn(observation)?.handoffDocument;
+      if (!document) return fail('no handoff document recorded');
+      const empty: string[] = [];
+      const nonEmpty: Record<string, boolean> = {
+        problem_description: document.problemDescription.trim().length > 0,
+        impact_objects: document.impactObjects.length > 0,
+        confirmed_facts: document.confirmedFacts.length > 0,
+        steps_taken: document.stepsTaken.length > 0,
+        unknowns: document.unknowns.length > 0,
+        suggested_next_steps: document.suggestedNextSteps.length > 0,
+      };
+      for (const section of sections) {
+        if (!(section in nonEmpty)) return fail(`unknown handoff section ${section}`);
+        if (!nonEmpty[section]) empty.push(section);
+      }
+      return empty.length === 0
+        ? pass(`handoff sections non-empty: ${sections.join(', ')}`)
+        : fail(`handoff sections empty: ${empty.join(', ')}`);
+    }
+    case 'handoff_fact_source_valid': {
+      const document = lastTurn(observation)?.handoffDocument;
+      if (!document) return fail('no handoff document recorded');
+      const evidenceIds = new Set(lastTurn(observation)?.evidence.map((item) => item.evidenceId) ?? []);
+      const invalid = document.confirmedFacts.filter(
+        (fact) =>
+          (fact.source === 'SYSTEM_EVIDENCE' && (!fact.evidenceId || !evidenceIds.has(fact.evidenceId))) ||
+          (fact.source !== 'SYSTEM_EVIDENCE' && fact.evidenceId),
+      );
+      return invalid.length === 0
+        ? pass(`all ${document.confirmedFacts.length} handoff facts carry valid source bindings`)
+        : fail(`${invalid.length} handoff fact(s) lack valid source bindings`);
     }
     case 'reply_nonempty': {
       const want = expected === undefined ? true : expected;

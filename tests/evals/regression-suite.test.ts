@@ -83,7 +83,7 @@ void test('every case freezes expected_behavior and uses only supported assertio
   const supported = new Set<string>(REGRESSION_ASSERTION_TYPES);
   // MVP1.2a 冻结 16 种；MVP2.0 新增 3 种排查断言（sop_status_in /
   // sop_step_recorded / sop_version_locked）。
-  assert.equal(REGRESSION_ASSERTION_TYPES.length, 19);
+  assert.equal(REGRESSION_ASSERTION_TYPES.length, 22);
   for (const item of suite.cases) {
     assert.ok(
       item.expected_behavior.trim().length > 0,
@@ -190,7 +190,7 @@ void test('loader rejects structurally invalid suites with readable issues', () 
 void test('regression-v2 keeps every frozen v1 case and adds MVP2.0 sop cases', () => {
   const v1 = loadRegressionSuite(loadSuiteData());
   const v2 = loadRegressionSuite(loadSuiteV2Data());
-  assert.equal(v2.suite_version, '2.0');
+  assert.equal(v2.suite_version, '2.1');
   const v1Ids = new Set(v1.cases.map((item) => item.case_id));
   const v2Ids = new Set(v2.cases.map((item) => item.case_id));
   for (const id of v1Ids) {
@@ -202,6 +202,17 @@ void test('regression-v2 keeps every frozen v1 case and adds MVP2.0 sop cases', 
     assert.ok(
       item.assertions.some((entry) => entry.type.startsWith('sop_')),
       `${item.case_id} must assert on the troubleshooting session`,
+    );
+  }
+
+  const handoffCases = v2.cases.filter((item) =>
+    item.case_id.startsWith('M21-HANDOFF'),
+  );
+  assert.ok(handoffCases.length >= 3, 'v2.1 must cover the MVP2.1 handoff paths');
+  for (const item of handoffCases) {
+    assert.ok(
+      item.assertions.some((entry) => entry.type.startsWith('handoff_')),
+      `${item.case_id} must assert on the structured handoff document`,
     );
   }
 });

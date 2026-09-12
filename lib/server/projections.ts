@@ -1,5 +1,6 @@
 import type {
   EvidenceItem,
+  HandoffDocument,
   RecentCheckpoint,
   RunRecord,
 } from '@/lib/agent/types';
@@ -26,6 +27,40 @@ function evidence(item: EvidenceItem): Record<string, unknown> {
   };
 }
 
+/** MVP2.1 交接材料投影：随线程详情暴露，刷新后仍可见可复制。 */
+export function publicHandoff(
+  value: HandoffDocument | null,
+): Record<string, unknown> | null {
+  if (!value) return null;
+  return {
+    handoff_id: value.handoffId,
+    thread_id: value.threadId,
+    run_id: value.runId,
+    status: value.status,
+    created_at: value.createdAt,
+    problem_description: value.problemDescription,
+    impact_objects: value.impactObjects,
+    confirmed_facts: value.confirmedFacts.map((fact) => ({
+      statement: fact.statement,
+      source: fact.source,
+      evidence_id: fact.evidenceId,
+      run_id: fact.runId,
+      step_index: fact.stepIndex,
+    })),
+    steps_taken: value.stepsTaken.map((step) => ({
+      step_index: step.stepIndex,
+      step_id: step.stepId,
+      title: step.title,
+      observation_outcome: step.observationOutcome,
+      observation_text: step.observationText,
+      resolution: step.resolution,
+    })),
+    unknowns: value.unknowns,
+    suggested_next_steps: value.suggestedNextSteps,
+    user_supplement: value.userSupplement,
+  };
+}
+
 function checkpoint(
   value: RecentCheckpoint | null,
 ): Record<string, unknown> | null {
@@ -45,6 +80,7 @@ function checkpoint(
     last_assistant_message: value.lastAssistantMessage,
     latest_run_id: value.latestRunId,
     troubleshooting: publicTroubleshooting(value.troubleshooting),
+    handoff: publicHandoff(value.handoff),
     updated_at: value.updatedAt,
   };
 }

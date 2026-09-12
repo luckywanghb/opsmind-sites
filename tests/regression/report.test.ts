@@ -24,6 +24,7 @@ function turn(overrides: Partial<CaseRunResult['turns'][number]> = {}): CaseRunR
     durationMs: 1,
     errorCode: null,
     troubleshooting: null,
+    handoffDocument: null,
     invocations: 1,
     ...overrides,
   };

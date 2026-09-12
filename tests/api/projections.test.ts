@@ -65,6 +65,7 @@ const detail: ConversationThreadDetail = {
     lastAssistantMessage: '来源 work_order_query：状态=APPROVING',
     latestRunId: thread.latestRunId,
     troubleshooting: null,
+    handoff: null,
     updatedAt: thread.updatedAt,
   },
 };
@@ -104,7 +105,7 @@ const run: RunRecord = {
     rationale: '当前运行有状态证据',
   },
   finalReply: '来源 work_order_query：状态=APPROVING',
-  handoff: { required: false, summary: null },
+  handoff: { required: false, summary: null, document: null },
   steps: [
     {
       sequence: 0,

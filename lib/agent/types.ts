@@ -373,9 +373,108 @@ export interface SafetyState {
   blockedReason: string | null;
 }
 
+/**
+ * MVP2.1 结构化交接契约。
+ *
+ * 交接材料是在现有 handoff 结构（HandoffState / HANDOFF_GENERATION /
+ * TRANSFER_HUMAN / agent_runs.handoff_json）之上扩展的一等对象，不另建
+ * 平行概念。关键事实必须带来源（evidenceId / runId / 排查步骤序号）；
+ * 用户补充与系统生成摘要分离保存，用户修改不升级为系统证据；未接外
+ * 部渠道，材料状态只表达「已生成交接材料」，绝不表达「已提交」。
+ */
+export const HANDOFF_FACT_SOURCES = [
+  'SYSTEM_EVIDENCE',
+  'USER_OBSERVATION',
+  'UNVERIFIED',
+] as const;
+export type HandoffFactSource = (typeof HANDOFF_FACT_SOURCES)[number];
+
+export const HANDOFF_DOCUMENT_STATUSES = ['GENERATED'] as const;
+export type HandoffDocumentStatus = (typeof HANDOFF_DOCUMENT_STATUSES)[number];
+
+export const HANDOFF_MODEL_FACT_SOURCES = ['SYSTEM', 'USER'] as const;
+export type HandoffModelFactSource = (typeof HANDOFF_MODEL_FACT_SOURCES)[number];
+
+export const MAX_HANDOFF_PROBLEM_LENGTH = 1_000;
+export const MAX_HANDOFF_ITEMS = 20;
+export const MAX_HANDOFF_IMPACT_OBJECTS = 10;
+export const MAX_HANDOFF_NEXT_STEPS = 10;
+export const MAX_HANDOFF_FACT_LENGTH = 500;
+export const MAX_HANDOFF_SUPPLEMENT_LENGTH = 500;
+
+/** 关键事实：statement 为模型摘要，source 由代码装订，evidenceId/runId/stepIndex 可空。 */
+export interface HandoffFact {
+  statement: string;
+  source: HandoffFactSource;
+  evidenceId: string | null;
+  /** 形成该证据的 Run（system 证据为生成材料当次 Run 的可追溯标识）。 */
+  runId: string | null;
+  /** 关联的排查步骤序号（1 起；无关联为 null）。 */
+  stepIndex: number | null;
+}
+
+/** 已做排查步骤与观察记录（来自 MVP2.0 排查会话，观察一律为用户观察）。 */
+export interface HandoffStepRecord {
+  stepIndex: number;
+  stepId: string;
+  title: string;
+  observationOutcome: SopStepOutcome | null;
+  observationText: string | null;
+  resolution: 'ADVANCED' | 'BRANCHED' | null;
+}
+
+/** 用户补充：与系统生成摘要分离保存，不作为系统证据。 */
+export interface HandoffUserSupplement {
+  impactScope: string | null;
+  contact: string | null;
+  expectedBy: string | null;
+  notes: string | null;
+  updatedAt: string;
+}
+
+export interface HandoffDocument {
+  handoffId: string;
+  threadId: string | null;
+  /** 生成该材料的 Run id。 */
+  runId: string;
+  /** 只表达「已生成交接材料」；未接外部渠道，不存在「已提交」状态。 */
+  status: HandoffDocumentStatus;
+  createdAt: string;
+  problemDescription: string;
+  /** 影响对象（系统/工单/用户标识），模型产出、代码限界。 */
+  impactObjects: string[];
+  confirmedFacts: HandoffFact[];
+  stepsTaken: HandoffStepRecord[];
+  unknowns: string[];
+  suggestedNextSteps: string[];
+  userSupplement: HandoffUserSupplement | null;
+}
+
+/** HANDOFF_GENERATION 结构化摘要输出（模型侧契约，来源由代码装订校验）。 */
+export interface HandoffSummaryOutput {
+  problemDescription: string;
+  impactObjects: string[];
+  confirmedFacts: Array<{
+    statement: string;
+    evidenceId: string | null;
+    source: HandoffModelFactSource;
+  }>;
+  unknowns: string[];
+  suggestedNextSteps: string[];
+}
+
+export interface HandoffSupplementInput {
+  impactScope: string | null;
+  contact: string | null;
+  expectedBy: string | null;
+  notes: string | null;
+}
+
 export interface HandoffState {
   required: boolean;
   summary: string | null;
+  /** MVP2.1: 结构化交接材料（旧 run 记录无此字段，读取为 null）。 */
+  document: HandoffDocument | null;
 }
 
 export interface ResponseState {
@@ -386,6 +485,8 @@ export interface ResponseState {
 /** Run-scoped, non-persisted harness metadata the graph needs (e.g. idempotency keys). */
 export interface RunMetaState {
   requestId: string | null;
+  /** MVP2.1: 当前 Run 标识，用于交接材料来源装订。 */
+  runId: string | null;
 }
 
 export interface OpsAgentState {
@@ -514,6 +615,8 @@ export interface RecentCheckpoint {
   latestRunId: string | null;
   /** MVP2.0: persisted troubleshooting session (null when no session exists). */
   troubleshooting: TroubleshootingState | null;
+  /** MVP2.1: 结构化交接材料（随会话持久化，刷新后仍可见；无则 null）。 */
+  handoff: HandoffDocument | null;
   updatedAt: string;
 }
 
@@ -640,12 +743,14 @@ export function createInitialState(input: {
   identity: IdentityState;
   context?: ConversationContextSnapshot | null;
   requestId?: string | null;
+  /** MVP2.1: 当前 Run 标识（交接材料来源装订）。 */
+  runId?: string | null;
 }): OpsAgentState {
   const checkpoint = input.context?.checkpoint;
   const recentTurns = (input.context?.recentTurns ?? []).slice(-RECENT_TURN_LIMIT);
   const originalQuery = checkpoint?.originalQuery ?? input.message;
   return {
-    meta: { requestId: input.requestId ?? null },
+    meta: { requestId: input.requestId ?? null, runId: input.runId ?? null },
     identity: input.identity,
     conversation: {
       threadId: input.threadId,
@@ -699,7 +804,7 @@ export function createInitialState(input: {
       lastErrorCode: null,
     },
     safety: { capabilityMode: 'READ_ONLY', blockedReason: null },
-    handoff: { required: false, summary: null },
+    handoff: { required: false, summary: null, document: checkpoint?.handoff ?? null },
     response: { message: null, isFinal: false },
     troubleshooting: checkpoint?.troubleshooting
       ? { ...checkpoint.troubleshooting, steps: checkpoint.troubleshooting.steps.map((step) => ({ ...step, observation: step.observation ? { ...step.observation } : null })), unknowns: [...checkpoint.troubleshooting.unknowns] }

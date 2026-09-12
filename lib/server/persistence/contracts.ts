@@ -16,7 +16,9 @@ import {
   type ConversationStatus,
   type EvidenceItem,
   type GroundedTerminalMode,
+  type HandoffDocument,
   type HandoffState,
+  type HandoffSupplementInput,
   type RecentCheckpoint,
   type RequestUnderstandingOutput,
   type RunLifecycleStatus,
@@ -31,7 +33,9 @@ export {
   type ConversationStatus,
   type EvidenceItem,
   type GroundedTerminalMode,
+  type HandoffDocument,
   type HandoffState,
+  type HandoffSupplementInput,
   type RecentCheckpoint,
   type RunLifecycleStatus,
   type RunRecord,
@@ -163,8 +167,21 @@ export interface RunRepository {
   listRuns(input: RunListInput): Promise<RunRecordSummary[]>;
 }
 
+export interface UpdateHandoffSupplementInput {
+  threadId: string;
+  userId: string;
+  fields: HandoffSupplementInput;
+}
+
 export interface ConversationRepository {
   beginRun(input: BeginRunInput): Promise<ConversationLease>;
+  /**
+   * MVP2.1: merge user supplement fields into the persisted handoff document
+   * (checkpoint_json) outside a run. Optional so lightweight in-memory test
+   * repositories stay valid. Implementations must refuse while a run holds
+   * the thread lease and when no handoff document exists yet.
+   */
+  updateHandoffSupplement?(input: UpdateHandoffSupplementInput): Promise<HandoffDocument>;
   completeRun(
     lease: ConversationLease,
     input: CompleteRunInput,

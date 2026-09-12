@@ -8,7 +8,7 @@
  * 推进判断仍由真实模型决策 + 代码状态机完成。
  */
 
-import { Check, CirclePause, CirclePlay, LoaderCircle } from 'lucide-react';
+import { Check, CirclePause, CirclePlay, ClipboardList, LoaderCircle } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -52,8 +52,10 @@ export function SopPanel({
   const statusLabel =
     SOP_STATUS_LABELS[session.status] ?? session.status;
 
+  // MVP2.1: 未解决结束时允许一键请求生成交接材料（其余终态只读）。
+  const canRequestHandoff = session.status === 'EXITED_UNRESOLVED';
   const send = (message: string) => {
-    if (sending || terminal) return;
+    if (sending || (terminal && !canRequestHandoff)) return;
     onSend(message);
   };
 
@@ -74,6 +76,27 @@ export function SopPanel({
               ? '；已生成未解决小结，问题未被标记为已解决。'
               : '；排查记录已保留。'}
           </p>
+        )}
+        {canRequestHandoff && (
+          <div className="opsmind-sop__actions">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={sending}
+              onClick={() => send('生成交接单')}
+            >
+              {sending ? (
+                <LoaderCircle className="animate-spin" aria-hidden="true" />
+              ) : (
+                <ClipboardList aria-hidden="true" />
+              )}
+              生成交接单
+            </Button>
+            <p className="opsmind-sop__hint">
+              将小结整理为结构化交接材料（带来源、可复制可导出）；仅生成材料，不会提交给外部渠道。
+            </p>
+          </div>
         )}
       </aside>
     );

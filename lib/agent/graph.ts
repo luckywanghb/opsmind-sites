@@ -2,6 +2,7 @@ import { END, START, StateGraph, StateSchema } from '@langchain/langgraph';
 import { z } from 'zod';
 
 import {
+  HANDOFF_SUMMARY_SCHEMA,
   ModelGateway,
   ModelInvocationError,
   ModelStructuredOutputError,
@@ -16,12 +17,14 @@ import {
   parseUnderstanding,
   readStructuredInvocationMetadata,
   type StructuredCorrectionBudget,
+  type StructuredInvokeOptions,
   type StructuredNodeInvocationRecord,
   type ModelInvocation,
 } from './model';
 import {
   groundedPlanMessages,
   decisionMessages,
+  handoffSummaryMessages,
   reviewMessages,
   safeTraceSummary,
   sopDecisionMessages,
@@ -65,6 +68,8 @@ import {
   type ToolInvocationResult,
   type TraceStep,
 } from './types';
+import { buildHandoffDocument, parseHandoffSummary } from './handoff/build';
+import { renderHandoffGeneratedMessage } from './handoff/render';
 import type { ConfigPromptMap } from '@/lib/config/contracts';
 
 const AgentGraphState = new StateSchema({
@@ -325,7 +330,7 @@ function setBlocked(state: OpsAgentState, reason: string): OpsAgentState {
     ...state,
     safety: { ...state.safety, blockedReason: reason },
     decision: { action: 'TRANSFER_HUMAN', goal: languageHandoff(state), rationale: languageHandoff(state) },
-    handoff: { required: true, summary: null },
+    handoff: { required: true, summary: null, document: null },
     task: { ...state.task, status: 'TRANSFERRED' },
   };
 }
@@ -339,9 +344,10 @@ async function invoke<T>(
   node: string,
   correctionBudget: StructuredCorrectionBudget,
   reliabilityRecords: StructuredNodeInvocationRecord[],
+  structuredOptions: StructuredInvokeOptions = {},
 ): Promise<ModelInvocation<T>> {
   try {
-    const result = await gateway.invokeStructured<T>({ task, profile, messages }, parser, { node, correctionBudget });
+    const result = await gateway.invokeStructured<T>({ task, profile, messages }, parser, { node, correctionBudget, ...structuredOptions });
     reliabilityRecords.push({
       node,
       task,
@@ -642,7 +648,10 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         taskStatus = 'RESOLVED';
         isFinal = true;
       } else if (session.status === 'EXITED_UNRESOLVED') {
-        message = renderUnresolvedSummary({ session, facts: agent.facts });
+        message = [
+          renderUnresolvedSummary({ session, facts: agent.facts }),
+          '如果需要把这份小结整理成结构化交接材料（关键事实带来源、含已做步骤与你的观察、可复制可导出，便于交给接手人），回复「生成交接单」即可。材料生成后保存在本会话中，不会提交给任何外部渠道。',
+        ].join('\n\n');
         taskStatus = 'CLOSED';
         isFinal = true;
       } else {
@@ -704,12 +713,43 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
       }
     }))
     .addNode('generate_handoff', withProgress('generate_handoff', async (state: GraphState): Promise<GraphUpdate> => {
+      // MVP2.1: 模型/用户显式选择 TRANSFER_HUMAN（有对话上下文）或存在
+      // 排查会话（含已退出/中止）时走结构化交接摘要，输入为排查会话记录
+      // + 当次证据清单 + 对话摘要；安全拦截/运行上限等 harness 强制转人工
+      // 保持 MVP1 的 grounded plan 路径不变（旧能力不退化）。
+      // harness 强制转人工（setBlocked 会把 decision 改写为 TRANSFER_HUMAN）
+      // 必须靠 blockedReason 区分：有拦截原因时保持 MVP1 grounded plan 路径。
+      const handoffRequested = state.agent.decision.action === 'TRANSFER_HUMAN' && !state.agent.safety.blockedReason;
+      if (state.agent.troubleshooting || handoffRequested) {
+        try {
+          const invocation = await invoke(gateway, 'HANDOFF_GENERATION', profileForTask('HANDOFF_GENERATION', options.useConfiguredProfiles), handoffSummaryMessages(state.agent, options.prompts), parseHandoffSummary, 'generate_handoff', state.correctionBudget, reliabilityRecords, { schema: HANDOFF_SUMMARY_SCHEMA });
+          const document = buildHandoffDocument({
+            summary: invocation.value,
+            session: state.agent.troubleshooting,
+            evidenceItems: state.agent.evidence.items,
+            runId: state.agent.meta.runId,
+            threadId: state.agent.conversation.threadId,
+            now: new Date().toISOString(),
+          });
+          const message = renderHandoffGeneratedMessage(document);
+          return { agent: { ...withTask(state.agent, 'TRANSFERRED'), response: { message, isFinal: true }, handoff: { required: true, summary: message, document }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_handoff', 'HANDOFF_GENERATION', 'structured handoff generated', options.useConfiguredProfiles) };
+        } catch (error) {
+          if (modelFailure(error)) {
+            annotateNodeFailure(error, state.trace, 'generate_handoff', 'HANDOFF_GENERATION', options.useConfiguredProfiles);
+            throw error;
+          }
+          // Code-side assembly guard: never emit a partially bound document.
+          const failure = new ModelStructuredOutputError('structured handoff assembly failed', 'schema_mismatch');
+          annotateNodeFailure(failure, state.trace, 'generate_handoff', 'HANDOFF_GENERATION', options.useConfiguredProfiles);
+          throw failure;
+        }
+      }
       try {
         const invocation = await invoke(gateway, 'HANDOFF_GENERATION', profileForTask('HANDOFF_GENERATION', options.useConfiguredProfiles), groundedPlanMessages(state.agent, 'TRANSFER_HUMAN', registry, options.prompts), (value) => parseGroundedPlan(value, 'TRANSFER_HUMAN'), 'generate_handoff', state.correctionBudget, reliabilityRecords);
         const plan = invocation.value as GroundedResponsePlanOutput;
         validateEvidenceReferences(plan, state.agent.evidence.items, registry, 'TRANSFER_HUMAN');
         const message = renderGroundedResponse(plan, state.agent.evidence.items, registry, 'TRANSFER_HUMAN');
-        return { agent: { ...withTask(state.agent, 'TRANSFERRED'), response: { message, isFinal: true }, handoff: { required: true, summary: message }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_handoff', 'HANDOFF_GENERATION', 'human handoff generated', options.useConfiguredProfiles) };
+        return { agent: { ...withTask(state.agent, 'TRANSFERRED'), response: { message, isFinal: true }, handoff: { required: true, summary: message, document: state.agent.handoff.document }, conversation: { ...state.agent.conversation, lastAssistantMessage: message } }, trace: traceModel(state.trace, 'generate_handoff', 'HANDOFF_GENERATION', 'human handoff generated', options.useConfiguredProfiles) };
       } catch (error) {
         if (error instanceof GroundingValidationError) markNodeFailure(reliabilityRecords, 'generate_handoff', 'grounding_validation');
         const failure = modelFailure(error)

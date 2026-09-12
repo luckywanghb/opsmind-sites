@@ -10,8 +10,10 @@ import {
   RESOLUTION_STATUSES,
   type ConversationContextSnapshot,
   type ConversationTurnContext,
+  type HandoffDocument,
   type RecentCheckpoint,
 } from '@/lib/agent/types';
+import { applyHandoffSupplement } from '@/lib/agent/handoff/build';
 import {
   MAX_CONVERSATION_CONTENT_LENGTH,
   MAX_CONVERSATION_IDENTITY_LENGTH,
@@ -25,6 +27,7 @@ import {
   type ConversationTurnRecord,
   type ThreadGetInput,
   type ThreadListInput,
+  type UpdateHandoffSupplementInput,
 } from './contracts';
 import {
   ConversationConflictError,
@@ -48,6 +51,7 @@ import {
   canonicalCheckpoint,
   canonicalConversationThread,
   canonicalConversationTurn,
+  canonicalHandoffDocument,
   parseStoredJson,
 } from './validation';
 
@@ -721,6 +725,90 @@ export class D1ConversationRepository implements ConversationRepository {
       );
       if (!existingRow) throw new ConversationConflictError();
       return threadFromRow(existingRow);
+    } catch (error) {
+      if (error instanceof ConversationConflictError) throw error;
+      if (isCasAssertionFailure(error)) throw new ConversationConflictError();
+      if (isConstraintFailure(error)) throw new ConversationPersistenceError();
+      safeBatchFailure(error);
+    }
+  }
+
+  /**
+   * MVP2.1: 用户补充修订交接材料。只合并 userSupplement 字段（用户修改不
+   * 升级为系统证据），系统生成部分原样保留；run 持有线程租约时拒绝，未
+   * 生成交接材料时诚实 404。checkpoint revision 语义与 Run 租约绑定，本
+   * 方法不改动 revision（详见交付记录偏离说明）。
+   */
+  async updateHandoffSupplement(
+    input: UpdateHandoffSupplementInput,
+  ): Promise<HandoffDocument> {
+    const threadId = inputString(
+      input.threadId,
+      'threadId',
+      MAX_CONVERSATION_ID_LENGTH,
+    );
+    const userId = inputString(input.userId, 'userId', 256);
+    const threadRow = await firstRow(
+      this.db,
+      `SELECT * FROM conversation_threads
+       WHERE thread_id = ? AND owner_user_id = ?`,
+      [threadId, userId],
+    );
+    if (!threadRow) throw new ConversationNotFoundError();
+    const thread = threadFromRow(threadRow);
+    if (thread.activeRunId) throw new ConversationConflictError();
+    const checkpointRow = await firstRow(
+      this.db,
+      `SELECT checkpoint_json FROM conversation_checkpoints WHERE thread_id = ?`,
+      [threadId],
+    );
+    const checkpoint = checkpointFromRow(checkpointRow);
+    if (!checkpoint?.handoff) {
+      throw new ConversationNotFoundError('handoff material has not been generated');
+    }
+    const now = nowIso();
+    const updated = applyHandoffSupplement(checkpoint.handoff, input.fields, now);
+    // 持久化层强校验装订完整性（来源绑定不被用户补充破坏）。
+    const canonical = canonicalHandoffDocument(updated);
+    const nextCheckpoint: RecentCheckpoint = {
+      ...checkpoint,
+      handoff: canonical,
+      updatedAt: now,
+    };
+    const checkpointJson = JSON.stringify(nextCheckpoint);
+    if (
+      new TextEncoder().encode(checkpointJson).byteLength > MAX_CHECKPOINT_BYTES
+    ) {
+      throw new ConversationDataIntegrityError(
+        'checkpoint exceeds its size budget',
+      );
+    }
+    const statements: D1PreparedStatement[] = [
+      prepare(
+        this.db,
+        `UPDATE conversation_checkpoints
+         SET checkpoint_json = ?, updated_at = ?
+         WHERE thread_id = ? AND revision = ?`,
+        [checkpointJson, now, threadId, checkpoint.revision],
+      ),
+      prepare(
+        this.db,
+        assertChangesSql('conversation_checkpoints', CHECKPOINT_COLUMNS),
+        [1],
+      ),
+      prepare(
+        this.db,
+        `UPDATE conversation_threads
+         SET updated_at = ?
+         WHERE thread_id = ? AND owner_user_id = ? AND active_run_id IS NULL`,
+        [now, threadId, userId],
+      ),
+    ];
+    try {
+      const results = await runD1Batch(this.db, statements);
+      rowChanges(results, 0, 1);
+      rowChanges(results, 2, 1);
+      return canonical;
     } catch (error) {
       if (error instanceof ConversationConflictError) throw error;
       if (isCasAssertionFailure(error)) throw new ConversationConflictError();

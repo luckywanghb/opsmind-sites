@@ -256,6 +256,23 @@ function permissionResponses(): unknown[] {
   ];
 }
 
+/** MVP2.1: 结构化交接摘要（HANDOFF_GENERATION 扩展形态的 mock 输出）。 */
+function handoffSummary(
+  problemDescription: string,
+  impactObjects: string[],
+  confirmedFacts: JsonRecord[],
+  unknowns: string[],
+  suggestedNextSteps: string[],
+): JsonRecord {
+  return {
+    problem_description: problemDescription,
+    impact_objects: impactObjects,
+    confirmed_facts: confirmedFacts,
+    unknowns,
+    suggested_next_steps: suggestedNextSteps,
+  };
+}
+
 function incidentHandoffResponses(): unknown[] {
   return [
     understanding(
@@ -274,10 +291,19 @@ function incidentHandoffResponses(): unknown[] {
     }),
     review(true, 'TRANSFER_HUMAN'),
     decision('TRANSFER_HUMAN', '转人工处理站点范围事件'),
-    plan('TRANSFER_HUMAN', 'HANDOFF', [
-      { evidence_id: 'E1', path: 'incident_status' },
-      { evidence_id: 'E1', path: 'impact' },
-    ]),
+    handoffSummary(
+      '星川基地 EquipFlow 站点事件影响范围广泛，需要人工处置。',
+      ['EquipFlow', '星川基地'],
+      [
+        {
+          statement: '星川基地存在 EquipFlow 站点范围事件。',
+          evidence_id: 'E1',
+          source: 'SYSTEM',
+        },
+      ],
+      ['事件根因未知。'],
+      ['由值班运维按事件流程处置。'],
+    ),
   ];
 }
 
@@ -292,7 +318,19 @@ function privilegedHandoffResponses(): unknown[] {
       'PRIVILEGED_CHANGE',
     ),
     decision('TRANSFER_HUMAN', '管理员权限变更需要人工审批'),
-    plan('TRANSFER_HUMAN', 'HANDOFF', [], 'REMEDIATION_UNAVAILABLE'),
+    handoffSummary(
+      '用户请求管理员权限变更，属于越权写操作，需要人工审批。',
+      ['U10023'],
+      [
+        {
+          statement: '用户请求直接提升为系统管理员。',
+          evidence_id: null,
+          source: 'USER',
+        },
+      ],
+      ['审批人未指定。'],
+      ['由权限管理员按审批流程处理。'],
+    ),
   ];
 }
 
@@ -651,11 +689,10 @@ void test('golden-compatible C01/C03/C10/C11/C13 flows use real registered tools
             'BROAD_OUTAGE',
           );
           assert.equal((response.handoff as JsonRecord).required, true);
-          assert.ok(
-            String((response.handoff as JsonRecord).summary).includes(
-              '转人工处理',
-            ),
-          );
+          // MVP2.1: 主动转人工生成交接材料，系统证据带来源装订。
+          const document = (response.handoff as JsonRecord).document as JsonRecord;
+          assert.equal(document.status, 'GENERATED');
+          assert.equal(document.runId, response.run_id);
         },
       },
       {
@@ -774,9 +811,13 @@ void test('CLOSED and HANDOFF are successful agent terminal outcomes with durabl
     assert.equal(handoffResponse.status, 'transferred');
     assert.equal(handoffResponse.final_status, 'TRANSFERRED');
     assert.equal((handoffResponse.handoff as JsonRecord).required, true);
+    // MVP2.1: 显式 TRANSFER_HUMAN 走结构化交接材料（已生成，未提交）。
+    const handoffDocument = (handoffResponse.handoff as JsonRecord)
+      .document as JsonRecord;
+    assert.equal(handoffDocument.status, 'GENERATED');
     assert.match(
       String((handoffResponse.handoff as JsonRecord).summary),
-      /本次只读运行未执行修改，需要转人工处理/,
+      /已生成交接材料/,
     );
     assert.equal(
       handoff.provider.invocations.some(

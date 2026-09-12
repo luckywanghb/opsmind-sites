@@ -12,6 +12,9 @@
 
 export const REGRESSION_ASSERTION_TYPES = [
   'action_occurred',
+  'handoff_document_present',
+  'handoff_fact_source_valid',
+  'handoff_sections_present',
   'sop_status_in',
   'sop_step_recorded',
   'sop_version_locked',

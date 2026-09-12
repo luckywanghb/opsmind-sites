@@ -448,6 +448,91 @@ export function sopDecisionMessages(state: OpsAgentState, prompts?: Partial<Conf
   ];
 }
 
+/**
+ * MVP2.1 结构化交接摘要（HANDOFF_GENERATION 的扩展形态）。输入为排查会话
+ * 记录 + 当次 Run 证据清单 + 对话摘要；模型只产出问题描述/影响对象/事实
+ * 陈述/未知项/建议下一步，来源装订与结构校验全部由代码负责。
+ */
+export function handoffSummaryMessages(state: OpsAgentState, prompts?: Partial<ConfigPromptMap>): ModelMessage[] {
+  const session = state.troubleshooting;
+  let sessionRecord: Record<string, unknown> | null = null;
+  if (session) {
+    const doc = resolveSopDocument(session.sopDocumentId, session.sopVersion);
+    sessionRecord = {
+      session_id: session.sessionId,
+      sop_document_id: session.sopDocumentId,
+      locked_version: session.sopVersion,
+      sop_title: doc?.title ?? null,
+      status: session.status,
+      exit_reason: session.exitReason,
+      steps_executed: session.steps.map((item) => ({
+        step_id: item.stepId,
+        title: doc ? (findSopStep(doc, item.stepId)?.title ?? item.stepId) : item.stepId,
+        outcome: item.observation?.outcome ?? null,
+        user_observation: item.observation?.text ?? null,
+        resolution: item.resolution,
+      })),
+      unknowns: session.unknowns,
+    };
+  }
+  return [
+    {
+      role: 'system',
+      content: [
+        baseSystem(state, 'structured human handoff summary', 'HANDOFF_GENERATION', prompts),
+        'You are summarizing completed work so another human operator can take over.',
+        'The handoff expresses "material generated", never "submitted" or "dispatched".',
+        'Do not invent evidence ids, run ids, ticket numbers, or verification claims.',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: json({
+        current_query: state.conversation.currentQuery,
+        conversation_summary: {
+          original_query: state.conversation.originalQuery,
+          recent_turns: state.conversation.recentTurns,
+          confirmed_facts: state.facts.confirmed,
+          unresolved_questions: state.facts.unresolvedQuestions,
+          last_assistant_message: state.conversation.lastAssistantMessage,
+        },
+        troubleshooting_session: sessionRecord,
+        current_run_evidence: state.evidence.items.map((item) => ({
+          evidence_id: item.evidenceId,
+          source: item.source,
+          summary: item.summary,
+          key_fields: item.keyFields,
+        })),
+        output_shape: {
+          problem_description: 'short string',
+          impact_objects: 'bounded string array',
+          confirmed_facts: 'array of {statement, evidence_id|null, source}',
+          unknowns: 'bounded string array',
+          suggested_next_steps: 'bounded string array',
+        },
+        schema_rules: [
+          exactFieldsRule([
+            'problem_description',
+            'impact_objects',
+            'confirmed_facts',
+            'unknowns',
+            'suggested_next_steps',
+          ]),
+          'problem_description: one paragraph describing what the problem is and what has been done so far.',
+          'impact_objects: short identifiers only (system / work order / incident / user ids mentioned in the conversation or evidence), at most 10, no prose.',
+          'confirmed_facts: at most 20 items; each statement is one concrete fact.',
+          'For each fact, source is exactly SYSTEM when it is backed by current_run_evidence, otherwise USER for user-supplied observations; evidence_id must be copied verbatim from current_run_evidence when source is SYSTEM and must be null otherwise.',
+          'Never cite an evidence_id that is not listed in current_run_evidence; when unsure, use source USER with evidence_id null.',
+          'User observations and user claims must never be presented as system-verified facts.',
+          'unknowns: what is still unconfirmed or missing; do not pad with guesses.',
+          'suggested_next_steps: at most 10 concrete, actionable follow-ups for the human operator.',
+          'Do not include Markdown, evidence references in prose, or any field not listed above.',
+        ],
+      }),
+    },
+  ];
+}
+
 export function safeTraceSummary(value: string, max = 500): string {
   const clean = Array.from(value, (character) => {
     const codepoint = character.codePointAt(0) ?? 0;

@@ -226,6 +226,7 @@ export function checkpointFromState(state: OpsAgentState, lease: ConversationLea
     troubleshooting: state.troubleshooting
       ? serializeTroubleshootingState(state.troubleshooting)
       : null,
+    handoff: state.handoff.document,
     updatedAt: now(),
   };
 }
@@ -297,7 +298,7 @@ function publicResponse(result: { state: OpsAgentState; trace: RunStepRecord[] }
     trace: result.trace,
     final_reply: state.response.message,
     evidence: state.evidence.items.map((item) => ({ evidence_id: item.evidenceId, source: item.source, summary: item.summary, key_fields: item.keyFields, metadata: item.metadata, artifact_ref: item.artifactRef, timestamp: item.timestamp })),
-    handoff: state.handoff.required || state.handoff.summary ? { required: state.handoff.required, summary: state.handoff.summary } : null,
+    handoff: state.handoff.required || state.handoff.summary || state.handoff.document ? { required: state.handoff.required, summary: state.handoff.summary, document: state.handoff.document } : null,
     troubleshooting: publicTroubleshooting(state.troubleshooting),
   };
 }
@@ -447,7 +448,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
       ? { [RUN_PROGRESS_EVENTS_METADATA_KEY]: boundedProgressEventsJson(progressEvents) }
       : {};
   try {
-    const state = createInitialState({ threadId, message: input.message, identity, context: lease.context, requestId });
+    const state = createInitialState({ threadId, message: input.message, identity, context: lease.context, requestId, runId });
     result = await runAgentWithTrace(state, runtime.gateway, runtime.toolRegistry, {
       prompts: runtime.configuration?.prompts,
       useConfiguredProfiles: Boolean(runtime.configuration),

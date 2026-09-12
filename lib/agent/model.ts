@@ -285,6 +285,35 @@ export const MODEL_SCHEMAS: Record<ModelTask, { name: string; schema: JsonObject
 };
 
 /**
+ * MVP2.1 结构化交接摘要 schema（HANDOFF_GENERATION 的扩展形态）。同一任务
+ * 存在两种结构化契约：排查会话转人工走本 schema；无排查会话的既有
+ * TRANSFER_HUMAN 路径保持 GroundedResponsePlanOutput 不变（旧能力不退化）。
+ */
+export const HANDOFF_SUMMARY_SCHEMA: { name: string; schema: JsonObject } = {
+  name: 'HandoffSummaryOutput',
+  schema: schema(
+    {
+      problem_description: stringSchema,
+      impact_objects: arraySchema(stringSchema, 10),
+      confirmed_facts: arraySchema(
+        schema(
+          {
+            statement: stringSchema,
+            evidence_id: nullableStringSchema,
+            source: enumSchema(['SYSTEM', 'USER']),
+          },
+          ['statement', 'source'],
+        ),
+        20,
+      ),
+      unknowns: arraySchema(stringSchema, 20),
+      suggested_next_steps: arraySchema(stringSchema, 10),
+    },
+    ['problem_description', 'impact_objects', 'confirmed_facts', 'unknowns', 'suggested_next_steps'],
+  ),
+};
+
+/**
  * Attach only allowlisted model-node metadata to a typed model error.  The
  * original Error remains available for control flow, while runtime
  * persistence reads this diagnostic and never reads its message.
@@ -592,6 +621,8 @@ export interface StructuredInvokeOptions {
   node?: string;
   /** A fresh budget owned by one graph execution. */
   correctionBudget?: StructuredCorrectionBudget;
+  /** MVP2.1: per-call schema override for tasks with multiple structured contracts. */
+  schema?: { name: string; schema: JsonObject };
 }
 
 function failureCategory(error: unknown): StructuredFailureCategory {
@@ -644,7 +675,7 @@ export class ModelGateway {
     const route = this.routes[request.profile];
     const provider = this.providers[route.provider];
     if (!provider) throw new ModelInvocationError('model provider is unavailable', 'invocation_failed');
-    const modelSchema = MODEL_SCHEMAS[request.task];
+    const modelSchema = options.schema ?? MODEL_SCHEMAS[request.task];
     const baseRequest = { ...request, schemaName: modelSchema.name, schema: modelSchema.schema };
     const budget = options.correctionBudget;
     const correctionKey = `${options.node ?? request.task}:${route.model}`;

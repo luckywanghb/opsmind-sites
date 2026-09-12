@@ -4183,3 +4183,149 @@ summary:focus-visible {
     padding-bottom: 7.2rem;
   }
 }
+
+/* MVP2.1 结构化交接卡片 */
+.opsmind-handoffcard {
+  margin: 0 0 0.75rem;
+  border: 1px solid #dfe6ee;
+  border-left: 3px solid #1e67e8;
+  border-radius: 0.65rem;
+  background: #ffffff;
+  padding: 0.8rem 1rem;
+}
+
+.opsmind-handoffcard__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.7rem;
+  font-size: 0.82rem;
+  color: #152235;
+}
+
+.opsmind-handoffcard__head strong {
+  font-weight: 600;
+}
+
+.opsmind-handoffcard__badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #eaf1fc;
+  color: #164fae;
+  padding: 0.1rem 0.6rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.opsmind-handoffcard__meta {
+  color: #75869a;
+  font-size: 0.68rem;
+}
+
+.opsmind-handoffcard__honesty {
+  margin: 0.5rem 0 0;
+  padding: 0.4rem 0.6rem;
+  border-radius: 0.45rem;
+  background: #f5f8fc;
+  color: #4c5b6e;
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
+.opsmind-handoffcard__section {
+  margin-top: 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.65;
+  color: #152235;
+}
+
+.opsmind-handoffcard__section h3 {
+  margin: 0 0 0.3rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #164fae;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.6rem;
+}
+
+.opsmind-handoffcard__section p {
+  margin: 0;
+}
+
+.opsmind-handoffcard__section ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.opsmind-handoffcard__section li {
+  margin: 0;
+}
+
+.opsmind-handoffcard__impact {
+  margin-top: 0.3rem;
+  color: #4c5b6e;
+  font-size: 0.76rem;
+}
+
+.opsmind-handoffcard__statement {
+  display: block;
+}
+
+.opsmind-handoffcard__source {
+  display: block;
+  color: #75869a;
+  font-size: 0.7rem;
+}
+
+.opsmind-handoffcard__section--supplement {
+  border-top: 1px dashed #dfe6ee;
+  padding-top: 0.65rem;
+}
+
+.opsmind-handoffcard__supplement-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.35rem;
+}
+
+.opsmind-handoffcard__supplement-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.72rem;
+  color: #4c5b6e;
+}
+
+.opsmind-handoffcard__supplement-form input,
+.opsmind-handoffcard__supplement-form textarea {
+  border: 1px solid #cdd7e3;
+  border-radius: 0.45rem;
+  padding: 0.35rem 0.55rem;
+  font-size: 0.8rem;
+  color: #152235;
+  background: #fbfcfe;
+}
+
+.opsmind-handoffcard__supplement-form input:focus,
+.opsmind-handoffcard__supplement-form textarea:focus {
+  outline: 2px solid #bcd2f6;
+  border-color: #1e67e8;
+}
+
+.opsmind-handoffcard__supplement-actions {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.opsmind-handoffcard__error {
+  margin: 0.4rem 0 0;
+  color: #a53a3d;
+  font-size: 0.74rem;
+}

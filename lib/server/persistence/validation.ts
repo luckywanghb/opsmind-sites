@@ -1,11 +1,20 @@
 import {
   AGENT_ACTIONS,
   CONVERSATION_STATUSES,
+  HANDOFF_DOCUMENT_STATUSES,
+  HANDOFF_FACT_SOURCES,
   MAX_EVIDENCE_BYTES,
   MAX_EVIDENCE_ITEMS,
   MAX_EVIDENCE_STRING_LENGTH,
+  MAX_HANDOFF_FACT_LENGTH,
+  MAX_HANDOFF_IMPACT_OBJECTS,
+  MAX_HANDOFF_ITEMS,
+  MAX_HANDOFF_NEXT_STEPS,
+  MAX_HANDOFF_PROBLEM_LENGTH,
+  MAX_HANDOFF_SUPPLEMENT_LENGTH,
   MODEL_PROFILES,
   MODEL_TASKS,
+  SOP_STEP_OUTCOMES,
   PRIMARY_INTENTS,
   REQUEST_TYPES,
   RESOLUTION_STATUSES,
@@ -14,7 +23,11 @@ import {
   type ConversationRole,
   type ConversationStatus,
   type EvidenceItem,
+  type HandoffDocument,
+  type HandoffFact,
   type HandoffState,
+  type HandoffStepRecord,
+  type HandoffUserSupplement,
   type JsonObject,
   type JsonValue,
   type RecentCheckpoint,
@@ -364,12 +377,27 @@ export function canonicalCheckpoint(value: unknown): RecentCheckpoint {
       { trim: true },
     ),
     troubleshooting: canonicalTroubleshooting(value.troubleshooting),
+    handoff: canonicalCheckpointHandoff(value.handoff),
     updatedAt: timestamp(
       value.updatedAt ?? value.updated_at,
       'checkpoint.updatedAt',
     ),
   };
   return checkpoint;
+}
+
+/**
+ * MVP2.1: the structured handoff document rides inside the checkpoint JSON.
+ * Absent is valid (null, e.g. pre-2.1 checkpoints); present-but-malformed is
+ * a data integrity error (fail closed), mirroring canonicalTroubleshooting.
+ */
+function canonicalCheckpointHandoff(value: unknown): RecentCheckpoint['handoff'] {
+  if (value === null || value === undefined) return null;
+  try {
+    return canonicalHandoffDocument(value);
+  } catch {
+    failConversation('checkpoint.handoff failed typed validation');
+  }
 }
 
 /**
@@ -557,6 +585,142 @@ function canonicalDecision(value: unknown): ActionDecisionOutput {
   };
 }
 
+function boundedHandoffTextList(value: unknown, field: string, maxItems: number, maxLength: number): string[] {
+  if (!Array.isArray(value)) throw new Error(`${field} is not an array`);
+  if (value.length > maxItems) throw new Error(`${field} exceeds its size budget`);
+  return value.map((entry, index) => {
+    if (typeof entry !== 'string' || entry.length > maxLength) {
+      throw new Error(`${field}[${index}] is not a bounded string`);
+    }
+    return entry;
+  });
+}
+
+function canonicalHandoffFact(value: unknown, index: number): HandoffFact {
+  if (!isObject(value)) throw new Error(`handoff.confirmedFacts[${index}] is not an object`);
+  return {
+    statement: (() => {
+      const text = value.statement;
+      if (typeof text !== 'string' || !text.trim() || text.length > MAX_HANDOFF_FACT_LENGTH) {
+        throw new Error(`handoff.confirmedFacts[${index}].statement is not a bounded string`);
+      }
+      return text;
+    })(),
+    source: enumString(value.source, HANDOFF_FACT_SOURCES, `handoff.confirmedFacts[${index}].source`),
+    evidenceId: nullableString(value.evidenceId ?? value.evidence_id, `handoff.confirmedFacts[${index}].evidenceId`, 64, { trim: true }),
+    runId: nullableString(value.runId ?? value.run_id, `handoff.confirmedFacts[${index}].runId`, MAX_CONVERSATION_ID_LENGTH, { trim: true }),
+    stepIndex: (() => {
+      const raw = value.stepIndex ?? value.step_index;
+      if (raw === null || raw === undefined) return null;
+      return positiveInteger(raw, `handoff.confirmedFacts[${index}].stepIndex`, 0);
+    })(),
+  };
+}
+
+function canonicalHandoffStep(value: unknown, index: number): HandoffStepRecord {
+  if (!isObject(value)) throw new Error(`handoff.stepsTaken[${index}] is not an object`);
+  const outcome = value.observationOutcome ?? value.observation_outcome;
+  const resolution = value.resolution;
+  return {
+    stepIndex: positiveInteger(value.stepIndex ?? value.step_index, `handoff.stepsTaken[${index}].stepIndex`, 0),
+    stepId: (() => {
+      const text = value.stepId ?? value.step_id;
+      if (typeof text !== 'string' || !text.trim() || text.length > 128) {
+        throw new Error(`handoff.stepsTaken[${index}].stepId is not a bounded string`);
+      }
+      return text;
+    })(),
+    title: (() => {
+      const text = value.title;
+      if (typeof text !== 'string' || !text.trim() || text.length > MAX_CHECKPOINT_TEXT_LENGTH) {
+        throw new Error(`handoff.stepsTaken[${index}].title is not a bounded string`);
+      }
+      return text;
+    })(),
+    observationOutcome: outcome === null || outcome === undefined
+      ? null
+      : enumString(outcome, SOP_STEP_OUTCOMES, `handoff.stepsTaken[${index}].observationOutcome`),
+    observationText: nullableString(value.observationText ?? value.observation_text, `handoff.stepsTaken[${index}].observationText`, MAX_HANDOFF_FACT_LENGTH),
+    resolution: resolution === null || resolution === undefined
+      ? null
+      : enumString(resolution, ['ADVANCED', 'BRANCHED'] as const, `handoff.stepsTaken[${index}].resolution`),
+  };
+}
+
+function canonicalHandoffSupplement(value: unknown): HandoffUserSupplement {
+  if (!isObject(value)) throw new Error('handoff.userSupplement is not an object');
+  return {
+    impactScope: nullableString(value.impactScope ?? value.impact_scope, 'handoff.userSupplement.impactScope', MAX_HANDOFF_SUPPLEMENT_LENGTH, { trim: true }),
+    contact: nullableString(value.contact, 'handoff.userSupplement.contact', MAX_HANDOFF_SUPPLEMENT_LENGTH, { trim: true }),
+    expectedBy: nullableString(value.expectedBy ?? value.expected_by, 'handoff.userSupplement.expectedBy', MAX_HANDOFF_SUPPLEMENT_LENGTH, { trim: true }),
+    notes: nullableString(value.notes, 'handoff.userSupplement.notes', MAX_HANDOFF_SUPPLEMENT_LENGTH * 2, { trim: true }),
+    updatedAt: timestamp(value.updatedAt ?? value.updated_at, 'handoff.userSupplement.updatedAt'),
+  };
+}
+
+/**
+ * MVP2.1 结构化交接材料强校验（checkpoint 与 run handoff_json 共用）。
+ * 来源字段是装订进去的：SYSTEM_EVIDENCE 事实必须带 evidenceId 与 runId。
+ */
+export function canonicalHandoffDocument(value: unknown): HandoffDocument {
+  if (!isObject(value)) throw new Error('handoff.document is not an object');
+  const document: HandoffDocument = {
+    handoffId: (() => {
+      const text = value.handoffId ?? value.handoff_id;
+      if (typeof text !== 'string' || !text.trim() || text.length > MAX_CONVERSATION_ID_LENGTH) {
+        throw new Error('handoff.document.handoffId is not a bounded string');
+      }
+      return text;
+    })(),
+    threadId: nullableString(value.threadId ?? value.thread_id, 'handoff.document.threadId', MAX_CONVERSATION_ID_LENGTH, { trim: true }),
+    runId: (() => {
+      const text = value.runId ?? value.run_id;
+      if (typeof text !== 'string' || !text.trim() || text.length > MAX_CONVERSATION_ID_LENGTH) {
+        throw new Error('handoff.document.runId is not a bounded string');
+      }
+      return text;
+    })(),
+    status: enumString(value.status, HANDOFF_DOCUMENT_STATUSES, 'handoff.document.status'),
+    createdAt: timestamp(value.createdAt ?? value.created_at, 'handoff.document.createdAt'),
+    problemDescription: (() => {
+      const text = value.problemDescription ?? value.problem_description;
+      if (typeof text !== 'string' || !text.trim() || text.length > MAX_HANDOFF_PROBLEM_LENGTH) {
+        throw new Error('handoff.document.problemDescription is not a bounded string');
+      }
+      return text;
+    })(),
+    impactObjects: boundedHandoffTextList(value.impactObjects ?? value.impact_objects, 'handoff.document.impactObjects', MAX_HANDOFF_IMPACT_OBJECTS, 200),
+    confirmedFacts: (() => {
+      const facts = value.confirmedFacts ?? value.confirmed_facts;
+      if (!Array.isArray(facts) || facts.length > MAX_HANDOFF_ITEMS) {
+        throw new Error('handoff.document.confirmedFacts exceeds its size budget');
+      }
+      return facts.map((entry, index) => canonicalHandoffFact(entry, index));
+    })(),
+    stepsTaken: (() => {
+      const steps = value.stepsTaken ?? value.steps_taken;
+      if (!Array.isArray(steps) || steps.length > MAX_HANDOFF_ITEMS) {
+        throw new Error('handoff.document.stepsTaken exceeds its size budget');
+      }
+      return steps.map((entry, index) => canonicalHandoffStep(entry, index));
+    })(),
+    unknowns: boundedHandoffTextList(value.unknowns, 'handoff.document.unknowns', MAX_HANDOFF_ITEMS, MAX_HANDOFF_FACT_LENGTH),
+    suggestedNextSteps: boundedHandoffTextList(value.suggestedNextSteps ?? value.suggested_next_steps, 'handoff.document.suggestedNextSteps', MAX_HANDOFF_NEXT_STEPS, MAX_HANDOFF_FACT_LENGTH),
+    userSupplement: value.userSupplement === null || value.userSupplement === undefined
+      ? null
+      : canonicalHandoffSupplement(value.userSupplement),
+  };
+  for (const fact of document.confirmedFacts) {
+    if (fact.source === 'SYSTEM_EVIDENCE' && (!fact.evidenceId || !fact.runId)) {
+      throw new Error('handoff SYSTEM_EVIDENCE fact is missing its source binding');
+    }
+    if (fact.source !== 'SYSTEM_EVIDENCE' && fact.evidenceId) {
+      throw new Error('handoff fact has an evidenceId without SYSTEM_EVIDENCE source');
+    }
+  }
+  return document;
+}
+
 function canonicalHandoff(value: unknown): HandoffState {
   if (!isObject(value) || typeof value.required !== 'boolean') {
     throw new Error('handoff is not an object');
@@ -568,6 +732,10 @@ function canonicalHandoff(value: unknown): HandoffState {
       'handoff.summary',
       MAX_HANDOFF_SUMMARY_LENGTH,
     ),
+    // MVP2.1: 旧记录无 document 字段，读取为 null（向后兼容）。
+    document: value.document === null || value.document === undefined
+      ? null
+      : canonicalHandoffDocument(value.document),
   };
 }
 

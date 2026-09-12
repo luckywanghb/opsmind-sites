@@ -58,6 +58,7 @@ import {
   watchRunProgress,
   type UiChatResponse,
   type UiConversationView,
+  type UiHandoffDocument,
   type UiProgressStep,
   type UiRunDetail,
   type UiThreadSummary,
@@ -72,6 +73,7 @@ import {
   useIsDesktopInspectorViewport,
 } from '@/hooks/use-inspector-viewport';
 
+import { HandoffPanel } from './HandoffPanel';
 import { ConversationSidebar } from './ConversationSidebar';
 import { RunInspector } from './RunInspector';
 import { SopPanel } from './SopPanel';
@@ -104,7 +106,7 @@ const responseStatusLabels: Record<string, string> = {
   decision_ready: '已完成决策',
   completed: '已完成',
   waiting_user: '等待补充',
-  transferred: '已转人工',
+  transferred: '已生成交接材料',
   closed: '已关闭',
 };
 
@@ -770,6 +772,7 @@ export function ChatWorkspace() {
   const [runLoadingId, setRunLoadingId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [sopSession, setSopSession] = useState<UiTroubleshooting | null>(null);
+  const [handoffDoc, setHandoffDoc] = useState<UiHandoffDocument | null>(null);
   const isDesktopInspectorViewport = useIsDesktopInspectorViewport();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const detailRequestRef = useRef(0);
@@ -952,6 +955,7 @@ export function ChatWorkspace() {
         }
         setTurns(detail.turns);
         setSopSession(detail.troubleshooting);
+        setHandoffDoc(detail.handoff);
         const latestRunId = selectLatestRunId(detail.thread, detail.turns);
         if (latestRunId) {
           setSelectedRunId(latestRunId);
@@ -999,6 +1003,7 @@ export function ChatWorkspace() {
     setRunLoadingId(null);
     setInspectorOpen(false);
     setSopSession(null);
+    setHandoffDoc(null);
     setComposer('');
     inputRef.current?.focus();
   }, [
@@ -1099,6 +1104,7 @@ export function ChatWorkspace() {
           [response.runId]: runProjection(response),
         }));
         setSopSession(response.troubleshooting);
+        if (response.handoff?.document) setHandoffDoc(response.handoff.document);
         setRunErrors((current) => {
           const next = { ...current };
           delete next[response.runId];
@@ -1386,6 +1392,12 @@ export function ChatWorkspace() {
                 )}
               </div>
 
+              {handoffDoc && (
+                <HandoffPanel
+                  handoff={handoffDoc}
+                  onSupplementSaved={(updated) => setHandoffDoc(updated)}
+                />
+              )}
               {sopSession && (
                 <SopPanel
                   session={sopSession}

@@ -428,6 +428,39 @@ function configIdentity(run: RunRecord | null): Record<string, string> {
   return identity;
 }
 
+/** MVP2.1: normalize the persisted structured handoff into an eval snapshot. */
+function handoffSnapshot(value: unknown): import('./assertions').EvalHandoffSnapshot | null {
+  if (!isRecord(value)) return null;
+  const problem = typeof value.problemDescription === 'string' ? value.problemDescription : '';
+  return {
+    status: typeof value.status === 'string' ? value.status : 'UNKNOWN',
+    problemDescription: problem,
+    impactObjects: Array.isArray(value.impactObjects) ? value.impactObjects.filter((item): item is string => typeof item === 'string') : [],
+    confirmedFacts: (Array.isArray(value.confirmedFacts) ? value.confirmedFacts : []).flatMap((entry) => {
+      if (!isRecord(entry) || typeof entry.statement !== 'string') return [];
+      return [{
+        statement: entry.statement,
+        source: typeof entry.source === 'string' ? entry.source : 'UNVERIFIED',
+        evidenceId: typeof entry.evidenceId === 'string' ? entry.evidenceId : null,
+        runId: typeof entry.runId === 'string' ? entry.runId : null,
+        stepIndex: typeof entry.stepIndex === 'number' ? entry.stepIndex : null,
+      }];
+    }),
+    stepsTaken: (Array.isArray(value.stepsTaken) ? value.stepsTaken : []).flatMap((entry) => {
+      if (!isRecord(entry) || typeof entry.title !== 'string' || typeof entry.stepIndex !== 'number') return [];
+      return [{
+        stepIndex: entry.stepIndex,
+        stepId: typeof entry.stepId === 'string' ? entry.stepId : '',
+        title: entry.title,
+        observationOutcome: typeof entry.observationOutcome === 'string' ? entry.observationOutcome : null,
+      }];
+    }),
+    unknowns: Array.isArray(value.unknowns) ? value.unknowns.filter((item): item is string => typeof item === 'string') : [],
+    suggestedNextSteps: Array.isArray(value.suggestedNextSteps) ? value.suggestedNextSteps.filter((item): item is string => typeof item === 'string') : [],
+    userSupplementPresent: isRecord(value.userSupplement),
+  };
+}
+
 function troubleshootingSnapshot(
   session: TroubleshootingState | null,
 ): EvalTroubleshootingSnapshot | null {
@@ -479,6 +512,7 @@ function turnRecord(
     durationMs: run?.durationMs ?? null,
     errorCode: run?.errorCode ?? failure?.errorCode ?? null,
     troubleshooting,
+    handoffDocument: handoffSnapshot(run?.handoff?.document ?? null),
     invocations,
   };
 }
