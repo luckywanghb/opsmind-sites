@@ -36,7 +36,7 @@ void test('shared default release covers the seven current model tasks', () => {
   );
 });
 
-void test('source mapping records four text adaptations and three structure adaptations', () => {
+void test('source mapping records four text adaptations and four structure adaptations (incl. MVP2.0 SOP decision)', () => {
   assert.deepEqual(Object.keys(SHARED_PROMPT_INTEGRATION).sort(), [...MODEL_TASKS].sort());
   assert.equal(
     Object.values(SHARED_PROMPT_INTEGRATION).filter((record) => record.mode === 'SOURCE_TEXT_ADAPTED').length,
@@ -44,11 +44,12 @@ void test('source mapping records four text adaptations and three structure adap
   );
   assert.equal(
     Object.values(SHARED_PROMPT_INTEGRATION).filter((record) => record.mode === 'SOURCE_STRUCTURE_ADAPTED').length,
-    3,
+    4,
   );
   assert.equal(SHARED_PROMPT_INTEGRATION.TOOL_RESULT_REVIEW.mode, 'SOURCE_STRUCTURE_ADAPTED');
   assert.equal(SHARED_PROMPT_INTEGRATION.RESPONSE_GENERATION.mode, 'SOURCE_STRUCTURE_ADAPTED');
   assert.equal(SHARED_PROMPT_INTEGRATION.HANDOFF_GENERATION.mode, 'SOURCE_STRUCTURE_ADAPTED');
+  assert.equal(SHARED_PROMPT_INTEGRATION.SOP_STEP_DECISION.mode, 'SOURCE_STRUCTURE_ADAPTED');
 });
 
 void test('new defaults do not teach course-only output fields or tools', () => {

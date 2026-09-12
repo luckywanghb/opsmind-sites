@@ -58,6 +58,7 @@ export const AGENT_ACTIONS = [
   'ASK_USER',
   'SEARCH',
   'REPLY',
+  'SOP_GUIDE',
   'TRANSFER_HUMAN',
   'END_CONVERSATION',
 ] as const;
@@ -102,6 +103,7 @@ export const MODEL_TASKS = [
   'CLARIFICATION',
   'RESPONSE_GENERATION',
   'HANDOFF_GENERATION',
+  'SOP_STEP_DECISION',
 ] as const;
 export type ModelTask = (typeof MODEL_TASKS)[number];
 
@@ -193,6 +195,97 @@ export type ConversationRole = 'USER' | 'ASSISTANT';
 export interface ConversationTurnContext {
   role: ConversationRole;
   content: string;
+}
+
+/**
+ * MVP2.0 分步 SOP 排查契约。
+ *
+ * 排查会话状态机与单次 Run 解耦：进度落在 TroubleshootingState，随会话
+ * checkpoint 持久化，刷新/重进后从 checkpoint 恢复，而不是从聊天历史
+ * 文本推断。用户观察与用户反馈永远带 USER_OBSERVATION 来源标记，不得
+ * 呈现为系统已验证事实。
+ */
+export const SOP_STEP_OUTCOMES = [
+  'EFFECTIVE',
+  'INEFFECTIVE',
+  'UNCLEAR',
+  'UNABLE',
+] as const;
+export type SopStepOutcome = (typeof SOP_STEP_OUTCOMES)[number];
+
+export const SOP_SESSION_STATUSES = [
+  'ACTIVE',
+  'AWAITING_OBSERVATION',
+  'PAUSED',
+  'RESOLVED',
+  'EXITED_UNRESOLVED',
+  'ABORTED',
+] as const;
+export type SopSessionStatus = (typeof SOP_SESSION_STATUSES)[number];
+
+/** Terminal statuses keep "用户确认解决" (RESOLVED) distinct from "模型回答结束/退出" (EXITED_UNRESOLVED, ABORTED). */
+export const TERMINAL_SOP_SESSION_STATUSES = [
+  'RESOLVED',
+  'EXITED_UNRESOLVED',
+  'ABORTED',
+] as const;
+
+export const SOP_OBSERVATION_SOURCE = 'USER_OBSERVATION' as const;
+
+export interface SopObservationRecord {
+  requestId: string;
+  text: string;
+  outcome: SopStepOutcome;
+  source: typeof SOP_OBSERVATION_SOURCE;
+  submittedAt: string;
+}
+
+export interface SopStepExecution {
+  stepId: string;
+  presentedAt: string;
+  observation: SopObservationRecord | null;
+  /** 该呈现上的观察尝试次数（UNCLEAR/UNABLE 计重试，受 maxAttemptsPerStep 约束）。 */
+  attempts: number;
+  resolution: 'ADVANCED' | 'BRANCHED' | null;
+  nextStepId: string | null;
+}
+
+export interface TroubleshootingState {
+  sessionId: string;
+  threadId: string;
+  sopDocumentId: string;
+  /** 排查启动时锁定的 SOP 版本；知识更新不得改变已执行步骤的依据。 */
+  sopVersion: string;
+  currentStepId: string | null;
+  status: SopSessionStatus;
+  steps: SopStepExecution[];
+  unknowns: string[];
+  startedAt: string;
+  updatedAt: string;
+  exitReason: string | null;
+}
+
+export const SOP_DECISIONS = [
+  'START',
+  'RECORD_OBSERVATION',
+  'PRESENT_STEP',
+  'CONFIRM_RESOLVED',
+  'PAUSE',
+  'RESUME',
+  'EXIT_UNRESOLVED',
+  'ABORT',
+  'NOT_SOP',
+] as const;
+export type SopDecision = (typeof SOP_DECISIONS)[number];
+
+/** Structured output of the SOP_STEP_DECISION model task (code owns validation). */
+export interface SopStepDecisionOutput {
+  decision: SopDecision;
+  sopDocumentId: string | null;
+  observationOutcome: SopStepOutcome | null;
+  branchCondition: string | null;
+  unknowns: string[];
+  guidance: string;
 }
 
 export interface IdentityState {
@@ -290,7 +383,13 @@ export interface ResponseState {
   isFinal: boolean;
 }
 
+/** Run-scoped, non-persisted harness metadata the graph needs (e.g. idempotency keys). */
+export interface RunMetaState {
+  requestId: string | null;
+}
+
 export interface OpsAgentState {
+  meta: RunMetaState;
   identity: IdentityState;
   conversation: ConversationState;
   understanding: UnderstandingState;
@@ -303,6 +402,7 @@ export interface OpsAgentState {
   safety: SafetyState;
   handoff: HandoffState;
   response: ResponseState;
+  troubleshooting: TroubleshootingState | null;
 }
 
 export interface RequestUnderstandingOutput {
@@ -412,6 +512,8 @@ export interface RecentCheckpoint {
   importantEntities: Record<string, string | number | boolean>;
   lastAssistantMessage: string | null;
   latestRunId: string | null;
+  /** MVP2.0: persisted troubleshooting session (null when no session exists). */
+  troubleshooting: TroubleshootingState | null;
   updatedAt: string;
 }
 
@@ -537,11 +639,13 @@ export function createInitialState(input: {
   message: string;
   identity: IdentityState;
   context?: ConversationContextSnapshot | null;
+  requestId?: string | null;
 }): OpsAgentState {
   const checkpoint = input.context?.checkpoint;
   const recentTurns = (input.context?.recentTurns ?? []).slice(-RECENT_TURN_LIMIT);
   const originalQuery = checkpoint?.originalQuery ?? input.message;
   return {
+    meta: { requestId: input.requestId ?? null },
     identity: input.identity,
     conversation: {
       threadId: input.threadId,
@@ -597,5 +701,8 @@ export function createInitialState(input: {
     safety: { capabilityMode: 'READ_ONLY', blockedReason: null },
     handoff: { required: false, summary: null },
     response: { message: null, isFinal: false },
+    troubleshooting: checkpoint?.troubleshooting
+      ? { ...checkpoint.troubleshooting, steps: checkpoint.troubleshooting.steps.map((step) => ({ ...step, observation: step.observation ? { ...step.observation } : null })), unknowns: [...checkpoint.troubleshooting.unknowns] }
+      : null,
   };
 }

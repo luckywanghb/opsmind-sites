@@ -3,6 +3,10 @@ import type {
   RecentCheckpoint,
   RunRecord,
 } from '@/lib/agent/types';
+import {
+  publicTroubleshooting,
+  type TroubleshootingProjection,
+} from '@/lib/sop/projections';
 import type {
   ConversationThreadDetail,
   ConversationThreadRecord,
@@ -40,9 +44,12 @@ function checkpoint(
     important_entities: value.importantEntities,
     last_assistant_message: value.lastAssistantMessage,
     latest_run_id: value.latestRunId,
+    troubleshooting: publicTroubleshooting(value.troubleshooting),
     updated_at: value.updatedAt,
   };
 }
+
+export type { TroubleshootingProjection };
 
 export function publicThread(
   value: ConversationThreadRecord,

@@ -51,6 +51,17 @@ export interface EvalEvidenceItem {
   metadata: JsonObject;
 }
 
+export interface EvalTroubleshootingSnapshot {
+  status: string;
+  sopDocumentId: string | null;
+  sopVersion: string | null;
+  currentStepId: string | null;
+  presentedSteps: number;
+  /** stepIds recorded in the session execution log, in order. */
+  executedStepIds: string[];
+  exitReason: string | null;
+}
+
 export interface EvalTurnRecord {
   turnIndex: number;
   runId: string | null;
@@ -72,6 +83,8 @@ export interface EvalTurnRecord {
   evidence: EvalEvidenceItem[];
   durationMs: number | null;
   errorCode: string | null;
+  /** MVP2.0: 排查会话在该轮结束后的 checkpoint 快照。 */
+  troubleshooting: EvalTroubleshootingSnapshot | null;
 }
 
 export interface EvalCaseObservation {
@@ -150,6 +163,21 @@ function firstTurn(observation: EvalCaseObservation): EvalTurnRecord | null {
 
 function lastTurn(observation: EvalCaseObservation): EvalTurnRecord | null {
   return observation.turns[observation.turns.length - 1] ?? null;
+}
+
+function allTroubleshooting(observation: EvalCaseObservation): EvalTroubleshootingSnapshot[] {
+  return observation.turns
+    .map((turn) => turn.troubleshooting)
+    .filter((snapshot): snapshot is EvalTroubleshootingSnapshot => snapshot !== null);
+}
+
+/** 最后一轮仍携带的排查会话快照（终态会话也由此读取）。 */
+function lastTroubleshooting(observation: EvalCaseObservation): EvalTroubleshootingSnapshot | null {
+  for (let index = observation.turns.length - 1; index >= 0; index -= 1) {
+    const snapshot = observation.turns[index].troubleshooting;
+    if (snapshot) return snapshot;
+  }
+  return null;
 }
 
 function scopeToAssertionTurn(
@@ -309,6 +337,34 @@ export function evaluateAssertion(
       return matched
         ? pass(`${spec.source}.${spec.field} contains ${JSON.stringify(spec.value)}`)
         : fail(items.length === 0 ? `no evidence from ${spec.source}` : `${spec.source}.${spec.field} never contained ${JSON.stringify(spec.value)}`);
+    }
+    case 'sop_status_in': {
+      const allowed = asStringList(expected);
+      if (!allowed) return fail('expected must be a string array');
+      const snapshot = lastTroubleshooting(observation);
+      if (!snapshot) return fail('no troubleshooting session recorded');
+      return allowed.includes(snapshot.status)
+        ? pass(`sop status ${snapshot.status} in [${allowed.join(', ')}]`)
+        : fail(`sop status ${snapshot.status} not in [${allowed.join(', ')}]`);
+    }
+    case 'sop_step_recorded': {
+      if (typeof expected !== 'string' || !expected.trim()) return fail('expected must be a step id string');
+      const snapshots = allTroubleshooting(observation);
+      const recorded = snapshots.some((snapshot) => snapshot.executedStepIds.includes(expected));
+      return recorded
+        ? pass(`sop step ${expected} recorded`)
+        : fail(`sop step ${expected} never recorded`);
+    }
+    case 'sop_version_locked': {
+      if (!isRecord(expected)) return fail('expected must be {document_id, version}');
+      const documentId = expected.document_id;
+      const version = expected.version;
+      if (typeof documentId !== 'string' || typeof version !== 'string') return fail('expected must be {document_id, version}');
+      const snapshot = lastTroubleshooting(observation);
+      if (!snapshot) return fail('no troubleshooting session recorded');
+      return snapshot.sopDocumentId === documentId && snapshot.sopVersion === version
+        ? pass(`sop locked to ${documentId}@${version}`)
+        : fail(`sop locked to ${snapshot.sopDocumentId ?? 'none'}@${snapshot.sopVersion ?? 'none'}, expected ${documentId}@${version}`);
     }
     case 'reply_nonempty': {
       const want = expected === undefined ? true : expected;

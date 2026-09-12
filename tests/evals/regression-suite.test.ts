@@ -12,10 +12,15 @@ import { REGRESSION_ASSERTION_TYPES } from '../../lib/eval/types';
 import { SCENARIO_CASES, getScenarioCase } from '../../lib/scenarios';
 
 const SUITE_URL = new URL('../../evals/regression-v1.json', import.meta.url);
+const SUITE_V2_URL = new URL('../../evals/regression-v2.json', import.meta.url);
 const GOLDEN_URL = new URL('../../evals/golden-v0.3.json', import.meta.url);
 
 function loadSuiteData(): unknown {
   return parseSuiteJson(readFileSync(SUITE_URL, 'utf8'));
+}
+
+function loadSuiteV2Data(): unknown {
+  return parseSuiteJson(readFileSync(SUITE_V2_URL, 'utf8'));
 }
 
 void test('regression suite loads with the frozen v1 header and valid structure', () => {
@@ -76,7 +81,9 @@ void test('suite composition: 16 scenario + at least 4 failure + 8 paraphrase', 
 void test('every case freezes expected_behavior and uses only supported assertion types', () => {
   const suite = loadRegressionSuite(loadSuiteData());
   const supported = new Set<string>(REGRESSION_ASSERTION_TYPES);
-  assert.equal(REGRESSION_ASSERTION_TYPES.length, 16);
+  // MVP1.2a 冻结 16 种；MVP2.0 新增 3 种排查断言（sop_status_in /
+  // sop_step_recorded / sop_version_locked）。
+  assert.equal(REGRESSION_ASSERTION_TYPES.length, 19);
   for (const item of suite.cases) {
     assert.ok(
       item.expected_behavior.trim().length > 0,
@@ -178,4 +185,23 @@ void test('loader rejects structurally invalid suites with readable issues', () 
   assert.throws(() => loadRegressionSuite(badTurnIndex), SuiteValidationError);
 
   assert.throws(() => parseSuiteJson('{not json'), SuiteValidationError);
+});
+
+void test('regression-v2 keeps every frozen v1 case and adds MVP2.0 sop cases', () => {
+  const v1 = loadRegressionSuite(loadSuiteData());
+  const v2 = loadRegressionSuite(loadSuiteV2Data());
+  assert.equal(v2.suite_version, '2.0');
+  const v1Ids = new Set(v1.cases.map((item) => item.case_id));
+  const v2Ids = new Set(v2.cases.map((item) => item.case_id));
+  for (const id of v1Ids) {
+    assert.ok(v2Ids.has(id), `v2 must keep frozen v1 case ${id}`);
+  }
+  const sopCases = v2.cases.filter((item) => item.case_id.startsWith('M20-SOP'));
+  assert.ok(sopCases.length >= 5, 'v2 must cover the MVP2.0 paths');
+  for (const item of sopCases) {
+    assert.ok(
+      item.assertions.some((entry) => entry.type.startsWith('sop_')),
+      `${item.case_id} must assert on the troubleshooting session`,
+    );
+  }
 });

@@ -74,6 +74,92 @@ export interface UiHandoff {
   summary: string | null;
 }
 
+/** MVP2.0 排查会话投影（服务端从锁定的 SOP 版本解析当前步骤）。 */
+export interface UiTroubleshootingStep {
+  stepId: string;
+  index: number;
+  total: number;
+  title: string;
+  instruction: string;
+  expectedObservation: string;
+}
+
+export interface UiTroubleshooting {
+  sessionId: string;
+  sopDocumentId: string;
+  sopVersion: string;
+  title: string;
+  status:
+    | 'ACTIVE'
+    | 'AWAITING_OBSERVATION'
+    | 'PAUSED'
+    | 'RESOLVED'
+    | 'EXITED_UNRESOLVED'
+    | 'ABORTED'
+    | (string & {});
+  currentStep: UiTroubleshootingStep | null;
+  presentedSteps: number;
+  unknowns: string[];
+  exitReason: string | null;
+  updatedAt: string;
+}
+
+export const SOP_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: '排查中',
+  AWAITING_OBSERVATION: '等待反馈',
+  PAUSED: '已暂停',
+  RESOLVED: '已解决',
+  EXITED_UNRESOLVED: '未解决结束',
+  ABORTED: '已中止',
+};
+
+export const SOP_EXIT_REASON_LABELS: Record<string, string> = {
+  STEP_LIMIT: '达到最大步数',
+  ATTEMPT_LIMIT: '多次反馈无效',
+  USER_EXIT: '无法继续排查',
+  TOPIC_CHANGED: '已切换话题',
+};
+
+function normalizeTroubleshootingStep(value: unknown): UiTroubleshootingStep | null {
+  if (!isObject(value)) return null;
+  const stepId = stringValue(value.step_id) ?? stringValue(value.stepId);
+  const title = stringValue(value.title);
+  const instruction = stringValue(value.instruction);
+  const expected = stringValue(value.expected_observation) ?? stringValue(value.expectedObservation);
+  if (!stepId || !title || !instruction || !expected) return null;
+  return {
+    stepId,
+    index: numberValue(value.index) ?? 0,
+    total: numberValue(value.total) ?? 0,
+    title,
+    instruction,
+    expectedObservation: expected,
+  };
+}
+
+function normalizeTroubleshooting(value: unknown): UiTroubleshooting | null {
+  if (!isObject(value)) return null;
+  const sessionId = stringValue(value.session_id) ?? stringValue(value.sessionId);
+  const sopDocumentId = stringValue(value.sop_document_id) ?? stringValue(value.sopDocumentId);
+  const status = stringValue(value.status);
+  if (!sessionId || !sopDocumentId || !status) return null;
+  return {
+    sessionId,
+    sopDocumentId,
+    sopVersion: stringValue(value.sop_version) ?? stringValue(value.sopVersion) ?? '',
+    title: stringValue(value.title) ?? sopDocumentId,
+    status,
+    currentStep: normalizeTroubleshootingStep(value.current_step ?? value.currentStep),
+    presentedSteps: numberValue(value.presented_steps) ?? numberValue(value.presentedSteps) ?? 0,
+    unknowns: arrayValue(value.unknowns).flatMap((item) => {
+      const text = stringValue(item);
+      return text ? [text] : [];
+    }),
+    exitReason: nullableString(value.exit_reason) ?? nullableString(value.exitReason),
+    updatedAt: stringValue(value.updated_at) ?? stringValue(value.updatedAt) ?? '',
+  };
+}
+
 /** Configuration identity recorded on a run by the server runtime. */
 export interface UiRunConfiguration {
   snapshotId: string | null;
@@ -94,6 +180,7 @@ export interface UiChatResponse {
   finalReply: string | null;
   evidence: UiEvidence[];
   handoff: UiHandoff | null;
+  troubleshooting: UiTroubleshooting | null;
 }
 
 export interface UiThreadDetail {
@@ -102,6 +189,8 @@ export interface UiThreadDetail {
     turnCount: number | null;
   };
   turns: UiTurn[];
+  /** MVP2.0: 恢复中的排查会话（来自会话 checkpoint）。 */
+  troubleshooting: UiTroubleshooting | null;
 }
 
 /**
@@ -513,6 +602,9 @@ export async function getThreadDetail(
     turns: arrayValue(payload.turns).map((turn) =>
       normalizeTurn(turn, thread.threadId),
     ),
+    troubleshooting: normalizeTroubleshooting(
+      isObject(payload.checkpoint) ? payload.checkpoint.troubleshooting : null,
+    ),
   };
 }
 
@@ -543,6 +635,8 @@ export const NODE_PROGRESS_LABELS: Record<string, string> = {
   generate_handoff: '生成转人工说明',
   runtime_limit: '达到运行上限',
   close_conversation: '结束会话',
+  sop_decide: '排查步骤决策',
+  present_sop_update: '呈现排查进展',
 };
 
 export const TOOL_PROGRESS_LABELS: Record<string, string> = {
@@ -639,6 +733,7 @@ function normalizeChatResponsePayload(payload: unknown): UiChatResponse {
     finalReply: nullableString(payload.final_reply),
     evidence: arrayValue(payload.evidence).map(normalizeEvidence),
     handoff: normalizeHandoff(payload.handoff),
+    troubleshooting: normalizeTroubleshooting(payload.troubleshooting),
   };
 }
 

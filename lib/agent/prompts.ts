@@ -7,9 +7,12 @@ import {
   PRIMARY_INTENTS,
   REQUEST_TYPES,
   RISK_SIGNALS,
+  SOP_DECISIONS,
+  SOP_STEP_OUTCOMES,
 } from './types';
 import type { ModelMessage } from './model';
 import type { ConfigPromptMap } from '@/lib/config/contracts';
+import { findSopStep, resolveSopDocument, SOP_DOCUMENTS } from '@/lib/sop/documents';
 import type {
   GroundedTerminalMode,
   OpsAgentState,
@@ -131,13 +134,20 @@ export function understandingMessages(state: OpsAgentState, prompts?: Partial<Co
   ];
 }
 
-export function decisionMessages(state: OpsAgentState, registry: ToolRegistry, prompts?: Partial<ConfigPromptMap>): ModelMessage[] {
+export function decisionMessages(
+  state: OpsAgentState,
+  registry: ToolRegistry,
+  prompts?: Partial<ConfigPromptMap>,
+  /** MVP2.0: 本轮已确认无匹配 SOP 时的诚实提示，避免 SOP_GUIDE 空转。 */
+  sopHint?: string | null,
+): ModelMessage[] {
   return [
     { role: 'system', content: baseSystem(state, 'next action decision', 'ACTION_DECISION', prompts) },
     {
       role: 'user',
       content: json({
         current_query: state.conversation.currentQuery,
+        ...(sopHint ? { sop_hint: sopHint } : {}),
         understanding: state.understanding,
         task: state.task,
         facts: state.facts,
@@ -338,6 +348,100 @@ export function groundedPlanMessages(
                 'When current-run evidence is absent, use limitation EVIDENCE_INSUFFICIENT and ask only for user-suppliable information.',
               ]
             : []),
+        ],
+      }),
+    },
+  ];
+}
+
+
+/**
+ * MVP2.0 分步 SOP 排查决策。模型只做匹配/观察解读/分支/结束判断；步数
+ * 上限、幂等、版本锁定、持久化与呈现全部由代码负责。
+ */
+export function sopDecisionMessages(state: OpsAgentState, prompts?: Partial<ConfigPromptMap>): ModelMessage[] {
+  const session = state.troubleshooting;
+  let locked: Record<string, unknown> | null = null;
+  if (session) {
+    const doc = resolveSopDocument(session.sopDocumentId, session.sopVersion);
+    const step = doc ? findSopStep(doc, session.currentStepId) : null;
+    locked = {
+      session_id: session.sessionId,
+      sop_document_id: session.sopDocumentId,
+      locked_version: session.sopVersion,
+      status: session.status,
+      current_step: step
+        ? {
+            step_id: step.stepId,
+            title: step.title,
+            instruction: step.instruction,
+            expected_observation: step.expectedObservation,
+            declared_branch_conditions: step.branches.map((branch) => branch.condition),
+            default_next_step_id: step.nextStepId,
+          }
+        : null,
+      steps_executed: session.steps.map((item) => ({
+        step_id: item.stepId,
+        outcome: item.observation?.outcome ?? null,
+        resolution: item.resolution,
+      })),
+      unknowns: session.unknowns,
+      exit_reason: session.exitReason,
+    };
+  }
+  return [
+    {
+      role: 'system',
+      content: baseSystem(state, 'sop troubleshooting step decision', 'SOP_STEP_DECISION', prompts),
+    },
+    {
+      role: 'user',
+      content: json({
+        current_query: state.conversation.currentQuery,
+        recent_turns: state.conversation.recentTurns,
+        important_entities: state.conversation.importantEntities,
+        confirmed_facts: state.facts.confirmed,
+        unresolved_questions: state.facts.unresolvedQuestions,
+        active_troubleshooting_session: locked,
+        available_sop_documents: SOP_DOCUMENTS.filter((doc) => doc.status === 'ACTIVE').map((doc) => ({
+          sop_document_id: doc.documentId,
+          version: doc.version,
+          title: doc.title,
+          problem_description: doc.problemDescription,
+          knowledge_document_id: doc.knowledgeDocumentId,
+          max_steps: doc.maxSteps,
+          max_attempts_per_step: doc.maxAttemptsPerStep,
+        })),
+        output_shape: {
+          decision: 'string enum',
+          sop_document_id: 'short string or null',
+          observation_outcome: 'string enum or null',
+          branch_condition: 'short string or null',
+          unknowns: 'bounded string array',
+          guidance: 'short string',
+        },
+        schema_rules: [
+          exactFieldsRule([
+            'decision',
+            'sop_document_id',
+            'observation_outcome',
+            'branch_condition',
+            'unknowns',
+            'guidance',
+          ]),
+          `decision must be a string and ${enumRule(SOP_DECISIONS)}.`,
+          'START: 新问题匹配某个 SOP 时选择，sop_document_id 必须是 available_sop_documents 中的 document_id，且当前没有进行中的排查会话。',
+          'RECORD_OBSERVATION: 用户反馈了当前步骤的执行结果时选择；observation_outcome 必须是当前步骤执行后的真实结果，' +
+            `取值为 ${enumRule(SOP_STEP_OUTCOMES)}；EFFECTIVE=步骤目标达成，INEFFECTIVE=未达成，UNCLEAR=反馈不清楚，UNABLE=用户无法执行。`,
+          '命中分支时 branch_condition 必须逐字复制 current_step.declared_branch_conditions 中的一项；没有命中分支时置 null，表示走默认下一步。',
+          'PRESENT_STEP: 需要重新展示当前步骤（刷新恢复、重复提交、反馈与前一步相关）时选择。',
+          'CONFIRM_RESOLVED: 用户明确确认问题已解决时选择；不得由你代为确认。',
+          'PAUSE / RESUME: 用户要求暂停 / 继续排查时选择。',
+          'EXIT_UNRESOLVED: 用户表示无法继续、或反复无效，把 unknowns 补全后选择；表示无法操作且已达上限时系统会自动退出。',
+          'ABORT: 用户切换到无关新问题时选择；当前排查会被安全中止并保留记录。',
+          'NOT_SOP: 用户请求不属于任何 SOP 场景，或会话已结束时选择；随后走常规查询流程。',
+          'unknowns 只记录仍未确认的信息项，不得超过 20 条，每条不超过 500 字。',
+          'guidance 是给呈现层的一句中文提示，说明你对本次决策的理由或对用户下一步的简短建议；不得包含证据编号、工具参数或 JSON。',
         ],
       }),
     },

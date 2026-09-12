@@ -64,6 +64,7 @@ const detail: ConversationThreadDetail = {
     importantEntities: { work_order_id: 'WO20260001' },
     lastAssistantMessage: '来源 work_order_query：状态=APPROVING',
     latestRunId: thread.latestRunId,
+    troubleshooting: null,
     updatedAt: thread.updatedAt,
   },
 };

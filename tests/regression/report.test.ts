@@ -23,6 +23,7 @@ function turn(overrides: Partial<CaseRunResult['turns'][number]> = {}): CaseRunR
     evidence: [],
     durationMs: 1,
     errorCode: null,
+    troubleshooting: null,
     invocations: 1,
     ...overrides,
   };

@@ -8,6 +8,8 @@ import {
 } from '@/lib/agent/model';
 import { runAgentWithTrace, type AgentProgressEvent } from '@/lib/agent/graph';
 import { safeFailureSteps as projectSafeFailureSteps } from '@/lib/agent/errors';
+import { serializeTroubleshootingState } from '@/lib/sop/machine';
+import { publicTroubleshooting } from '@/lib/sop/projections';
 import { ToolRegistry } from '@/lib/agent/tools';
 import { defaultToolRegistrations } from '@/lib/agent/tools';
 import {
@@ -187,6 +189,10 @@ function conversationStatus(state: OpsAgentState): ConversationStatus {
 }
 
 function previousResolution(state: OpsAgentState): 'UNKNOWN' | 'UNRESOLVED' | 'PARTIALLY_RESOLVED' | 'RESOLVED' {
+  // MVP2.0: an unresolved SOP exit must stay honest in history even when the
+  // thread had an earlier resolved case.
+  if (state.troubleshooting?.status === 'EXITED_UNRESOLVED') return 'UNRESOLVED';
+  if (state.troubleshooting?.status === 'RESOLVED') return 'RESOLVED';
   if (state.task.status === 'RESOLVED' || state.task.status === 'CLOSED') return 'RESOLVED';
   if (state.task.status === 'TRANSFERRED') return 'PARTIALLY_RESOLVED';
   if (state.conversation.previousResolutionStatus !== 'UNKNOWN') return state.conversation.previousResolutionStatus;
@@ -217,6 +223,9 @@ export function checkpointFromState(state: OpsAgentState, lease: ConversationLea
     importantEntities: { ...state.conversation.importantEntities, ...scalarEntities(state.understanding.entities) },
     lastAssistantMessage: state.conversation.lastAssistantMessage ? state.conversation.lastAssistantMessage.slice(-2_000) : null,
     latestRunId: lease.runId,
+    troubleshooting: state.troubleshooting
+      ? serializeTroubleshootingState(state.troubleshooting)
+      : null,
     updatedAt: now(),
   };
 }
@@ -289,6 +298,7 @@ function publicResponse(result: { state: OpsAgentState; trace: RunStepRecord[] }
     final_reply: state.response.message,
     evidence: state.evidence.items.map((item) => ({ evidence_id: item.evidenceId, source: item.source, summary: item.summary, key_fields: item.keyFields, metadata: item.metadata, artifact_ref: item.artifactRef, timestamp: item.timestamp })),
     handoff: state.handoff.required || state.handoff.summary ? { required: state.handoff.required, summary: state.handoff.summary } : null,
+    troubleshooting: publicTroubleshooting(state.troubleshooting),
   };
 }
 
@@ -437,7 +447,7 @@ export async function executeChat(runtime: SiteRuntime, owner: OwnerIdentity, in
       ? { [RUN_PROGRESS_EVENTS_METADATA_KEY]: boundedProgressEventsJson(progressEvents) }
       : {};
   try {
-    const state = createInitialState({ threadId, message: input.message, identity, context: lease.context });
+    const state = createInitialState({ threadId, message: input.message, identity, context: lease.context, requestId });
     result = await runAgentWithTrace(state, runtime.gateway, runtime.toolRegistry, {
       prompts: runtime.configuration?.prompts,
       useConfiguredProfiles: Boolean(runtime.configuration),

@@ -12,6 +12,9 @@
 
 export const REGRESSION_ASSERTION_TYPES = [
   'action_occurred',
+  'sop_status_in',
+  'sop_step_recorded',
+  'sop_version_locked',
   'evidence_field_contains',
   'evidence_field_equals',
   'evidence_source_present',

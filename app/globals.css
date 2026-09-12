@@ -1299,6 +1299,152 @@ summary:focus-visible {
   animation: opsmind-shimmer 1.35s ease-in-out infinite;
 }
 
+/* MVP2.0 分步 SOP 排查面板 */
+.opsmind-sop {
+  margin: 0 0 0.75rem;
+  border: 1px solid #dfe6ee;
+  border-left: 3px solid #1e67e8;
+  border-radius: 0.65rem;
+  background: #ffffff;
+  padding: 0.8rem 1rem;
+}
+
+.opsmind-sop--terminal {
+  border-left-color: #9aa8ba;
+}
+
+.opsmind-sop.is-resolved {
+  border-left-color: #2e9e63;
+}
+
+.opsmind-sop.is-paused {
+  border-left-color: #b4892c;
+}
+
+.opsmind-sop.is-ended {
+  border-left-color: #c84d50;
+}
+
+.opsmind-sop__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.7rem;
+  font-size: 0.82rem;
+  color: #152235;
+}
+
+.opsmind-sop__head strong {
+  font-weight: 600;
+}
+
+.opsmind-sop__head .opsmind-sop__version {
+  color: #75869a;
+  font-size: 0.68rem;
+}
+
+.opsmind-sop__head > button {
+  margin-left: auto;
+}
+
+.opsmind-sop__badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #eaf1fc;
+  color: #164fae;
+  padding: 0.1rem 0.6rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.opsmind-sop.is-resolved .opsmind-sop__badge {
+  background: #e5f4ec;
+  color: #217a4b;
+}
+
+.opsmind-sop.is-paused .opsmind-sop__badge {
+  background: #f7efdd;
+  color: #8a6414;
+}
+
+.opsmind-sop.is-ended .opsmind-sop__badge {
+  background: #f9e9e9;
+  color: #a53a3d;
+}
+
+.opsmind-sop__note {
+  margin: 0.45rem 0 0;
+  color: #6d7b8f;
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.opsmind-sop__step {
+  margin-top: 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.opsmind-sop__step-meta {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #164fae;
+}
+
+.opsmind-sop__step-instruction {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.65;
+  color: #152235;
+}
+
+.opsmind-sop__step-expected {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.55;
+  color: #4c5b6e;
+}
+
+.opsmind-sop__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.25rem;
+}
+
+.opsmind-sop__actions button {
+  font-size: 0.75rem;
+}
+
+.opsmind-sop__hint {
+  margin: 0.15rem 0 0;
+  font-size: 0.7rem;
+  color: #8a97a8;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .opsmind-sop {
+    animation: opsmind-sop-in 180ms ease-out;
+  }
+
+  @keyframes opsmind-sop-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
 .opsmind-composer {
   width: min(52rem, calc(100% - 2rem));
   flex: 0 0 auto;

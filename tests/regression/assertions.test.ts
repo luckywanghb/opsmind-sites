@@ -35,6 +35,7 @@ function turn(overrides: Partial<EvalTurnRecord> = {}): EvalTurnRecord {
     ],
     durationMs: 12,
     errorCode: null,
+    troubleshooting: null,
     ...overrides,
   };
 }
@@ -185,11 +186,59 @@ void test('evaluateCaseAssertions rejects failed execution even when blocking ch
   const failedLastTurn = evaluateCaseAssertions(
     'T-01',
     [assertion('tool_call_count_lte', 1)],
-    observation([turn(), turn({ turnIndex: 1, lifecycleStatus: 'FAILED', errorCode: 'MODEL_INVOCATION_FAILED' })]),
+    observation([
+      turn(),
+      // A failed turn never completes its recorded tool steps, so it must not
+      // inflate executed-tool counts (fixture bug: it used to inherit the
+      // default executedTools of the healthy-turn fixture).
+      turn({ turnIndex: 1, lifecycleStatus: 'FAILED', errorCode: 'MODEL_INVOCATION_FAILED', executedTools: [] }),
+    ]),
   );
   assert.equal(failedLastTurn.blocking[0]?.passed, true);
   assert.equal(failedLastTurn.passed, false);
 
   const noTurns = evaluateCaseAssertions('T-01', [], observation([]));
   assert.equal(noTurns.passed, false);
+});
+
+void test('MVP2.0 sop assertions read the checkpoint snapshot across turns', () => {
+  const session = (status: string, stepIds: string[], overrides: Record<string, unknown> = {}) => ({
+    troubleshooting: {
+      status,
+      sopDocumentId: 'SOP-WO-APPROVAL-001',
+      sopVersion: '1.1',
+      currentStepId: stepIds[stepIds.length - 1] ?? null,
+      presentedSteps: stepIds.length,
+      executedStepIds: stepIds,
+      exitReason: null,
+      ...overrides,
+    },
+  });
+  const progressing = observation([
+    turn({ troubleshooting: session('AWAITING_OBSERVATION', ['S1']).troubleshooting }),
+    turn({ turnIndex: 1, troubleshooting: session('AWAITING_OBSERVATION', ['S1', 'S2']).troubleshooting }),
+  ]);
+  assert.equal(evaluateAssertion(assertion('sop_status_in', ['AWAITING_OBSERVATION']), progressing).passed, true);
+  assert.equal(evaluateAssertion(assertion('sop_status_in', ['RESOLVED']), progressing).passed, false);
+  assert.equal(evaluateAssertion(assertion('sop_step_recorded', 'S2'), progressing).passed, true);
+  assert.equal(evaluateAssertion(assertion('sop_step_recorded', 'S9'), progressing).passed, false);
+  assert.equal(
+    evaluateAssertion(assertion('sop_version_locked', { document_id: 'SOP-WO-APPROVAL-001', version: '1.1' }), progressing).passed,
+    true,
+  );
+  assert.equal(
+    evaluateAssertion(assertion('sop_version_locked', { document_id: 'SOP-WO-APPROVAL-001', version: '1.0' }), progressing).passed,
+    false,
+  );
+
+  const resolved = observation([
+    turn(),
+    turn({ turnIndex: 1, troubleshooting: session('RESOLVED', ['S1', 'S4']).troubleshooting }),
+  ]);
+  assert.equal(evaluateAssertion(assertion('sop_status_in', ['RESOLVED']), resolved).passed, true);
+
+  const missing = observation([turn({ troubleshooting: null })]);
+  assert.equal(evaluateAssertion(assertion('sop_status_in', ['RESOLVED']), missing).passed, false);
+  assert.equal(evaluateAssertion(assertion('sop_version_locked', { document_id: 'X', version: '1' }), missing).passed, false);
+  assert.equal(evaluateAssertion(assertion('sop_step_recorded', 'S1'), missing).passed, false);
 });

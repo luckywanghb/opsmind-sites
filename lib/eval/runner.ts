@@ -36,7 +36,7 @@ import {
 } from '../agent/model';
 import type { D1Database } from '@cloudflare/workers-types';
 import { ToolRegistry, defaultToolRegistrations } from '../agent/tools';
-import type { JsonObject, ModelTask, OwnerIdentity, RunRecord } from '../agent/types';
+import type { JsonObject, ModelTask, OwnerIdentity, RunRecord, TroubleshootingState } from '../agent/types';
 import type { ConfigSnapshot } from '../config/contracts';
 import { D1ConversationRepository } from '../server/persistence/conversations';
 import { D1RunRepository } from '../server/persistence/runs';
@@ -49,6 +49,7 @@ import {
   type AssertionOutcome,
   type CaseEvaluation,
   type EvalCaseObservation,
+  type EvalTroubleshootingSnapshot,
   type EvalTurnRecord,
 } from './assertions';
 import {
@@ -128,7 +129,7 @@ export function parseRegressionSuite(input: unknown): EvalSuite {
           assertion.turn_index >= turns.length)
       ) {
         throw new Error(
-          `case ${caseId} assertion ${assertion.assertion_id} has turn_index ${String(assertion.turn_index)} out of range for ${turns.length} turn(s)`,
+          `case ${caseId} assertion ${assertion.assertion_id} has turn_index ${JSON.stringify(assertion.turn_index)} out of range for ${turns.length} turn(s)`,
         );
       }
       return {
@@ -427,12 +428,28 @@ function configIdentity(run: RunRecord | null): Record<string, string> {
   return identity;
 }
 
+function troubleshootingSnapshot(
+  session: TroubleshootingState | null,
+): EvalTroubleshootingSnapshot | null {
+  if (!session) return null;
+  return {
+    status: session.status,
+    sopDocumentId: session.sopDocumentId,
+    sopVersion: session.sopVersion,
+    currentStepId: session.currentStepId,
+    presentedSteps: session.steps.length,
+    executedStepIds: session.steps.map((step) => step.stepId),
+    exitReason: session.exitReason,
+  };
+}
+
 function turnRecord(
   turnIndex: number,
   run: RunRecord | null,
   toolCalls: { tool: string; arguments: JsonObject | null }[],
   invocations: number,
   failure: { errorCode: string } | null,
+  troubleshooting: EvalTroubleshootingSnapshot | null,
 ): TurnRunResult {
   return {
     turnIndex,
@@ -461,6 +478,7 @@ function turnRecord(
     })),
     durationMs: run?.durationMs ?? null,
     errorCode: run?.errorCode ?? failure?.errorCode ?? null,
+    troubleshooting,
     invocations,
   };
 }
@@ -492,9 +510,15 @@ async function runCase(
       sourceContext: { channel: 'regression', ...testCase.source_context } as JsonObject,
     };
     let failure: { errorCode: string } | null = null;
+    let troubleshooting: EvalTroubleshootingSnapshot | null = null;
     try {
       await executeChat(runtime, options.owner, input, requestId, runId, threadId);
       lastRun = await runRepository.getRun({ runId, userId: options.owner.userId });
+      const detail = await runtime.repositories.conversations.getThread({
+        threadId,
+        userId: options.owner.userId,
+      });
+      troubleshooting = troubleshootingSnapshot(detail?.checkpoint?.troubleshooting ?? null);
     } catch (error) {
       const code = (error as { code?: unknown })?.code;
       failure = { errorCode: typeof code === 'string' ? code : 'RUNNER_EXECUTION_FAILED' };
@@ -507,7 +531,14 @@ async function runCase(
     }
     const turnInvocations = recording.recorded().slice(beforeInvocations);
     turns.push(
-      turnRecord(turnIndex, lastRun, toolCallsFromInvocations(turnInvocations, turnIndex), turnInvocations.length, failure),
+      turnRecord(
+        turnIndex,
+        lastRun,
+        toolCallsFromInvocations(turnInvocations, turnIndex),
+        turnInvocations.length,
+        failure,
+        troubleshooting,
+      ),
     );
     if (failure) break;
   }

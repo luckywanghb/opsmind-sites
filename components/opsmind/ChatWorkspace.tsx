@@ -61,6 +61,7 @@ import {
   type UiProgressStep,
   type UiRunDetail,
   type UiThreadSummary,
+  type UiTroubleshooting,
   type UiTurn,
 } from '@/lib/ui-api';
 import { isScenarioRotationBlocked } from '@/lib/scenario-rotation';
@@ -73,6 +74,7 @@ import {
 
 import { ConversationSidebar } from './ConversationSidebar';
 import { RunInspector } from './RunInspector';
+import { SopPanel } from './SopPanel';
 
 interface WorkspaceTurn extends UiTurn {
   local?: boolean;
@@ -767,6 +769,7 @@ export function ChatWorkspace() {
   >({});
   const [runLoadingId, setRunLoadingId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [sopSession, setSopSession] = useState<UiTroubleshooting | null>(null);
   const isDesktopInspectorViewport = useIsDesktopInspectorViewport();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const detailRequestRef = useRef(0);
@@ -948,6 +951,7 @@ export function ChatWorkspace() {
           return;
         }
         setTurns(detail.turns);
+        setSopSession(detail.troubleshooting);
         const latestRunId = selectLatestRunId(detail.thread, detail.turns);
         if (latestRunId) {
           setSelectedRunId(latestRunId);
@@ -994,6 +998,7 @@ export function ChatWorkspace() {
     setSelectedRunId(null);
     setRunLoadingId(null);
     setInspectorOpen(false);
+    setSopSession(null);
     setComposer('');
     inputRef.current?.focus();
   }, [
@@ -1093,6 +1098,7 @@ export function ChatWorkspace() {
           ...current,
           [response.runId]: runProjection(response),
         }));
+        setSopSession(response.troubleshooting);
         setRunErrors((current) => {
           const next = { ...current };
           delete next[response.runId];
@@ -1380,6 +1386,13 @@ export function ChatWorkspace() {
                 )}
               </div>
 
+              {sopSession && (
+                <SopPanel
+                  session={sopSession}
+                  sending={sending}
+                  onSend={(message) => void submitMessage(message)}
+                />
+              )}
               <form
                 className="opsmind-composer"
                 onSubmit={handleComposerSubmit}

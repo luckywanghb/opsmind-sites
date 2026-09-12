@@ -7,6 +7,8 @@ import {
   PRIMARY_INTENTS,
   REQUEST_TYPES,
   RISK_SIGNALS,
+  SOP_DECISIONS,
+  SOP_STEP_OUTCOMES,
   TERMINAL_MODES,
   boundedText,
   enumValue,
@@ -20,6 +22,7 @@ import {
   type ModelProfile,
   type ModelTask,
   type RequestUnderstandingOutput,
+  type SopStepDecisionOutput,
   type StructuredAttemptMetadata,
   type StructuredFailureCategory,
   type ToolResultReviewOutput,
@@ -263,6 +266,20 @@ export const MODEL_SCHEMAS: Record<ModelTask, { name: string; schema: JsonObject
         clarification_target: enumSchema(CLARIFICATION_TARGETS),
       },
       ['terminal_mode', 'presentation_intent', 'evidence_references', 'limitation', 'clarification_target'],
+    ),
+  },
+  SOP_STEP_DECISION: {
+    name: 'SopStepDecisionOutput',
+    schema: schema(
+      {
+        decision: enumSchema(SOP_DECISIONS),
+        sop_document_id: nullableStringSchema,
+        observation_outcome: { anyOf: [enumSchema(SOP_STEP_OUTCOMES), { type: 'null' }] },
+        branch_condition: nullableStringSchema,
+        unknowns: arraySchema(stringSchema, 20),
+        guidance: stringSchema,
+      },
+      ['decision', 'sop_document_id', 'observation_outcome', 'branch_condition', 'unknowns', 'guidance'],
     ),
   },
 };
@@ -525,6 +542,30 @@ export function parseGroundedPlan(value: unknown, expectedMode?: GroundedRespons
   return result;
 }
 
+export function parseSopStepDecision(value: unknown): SopStepDecisionOutput {
+  if (!isRecord(value)) throw schemaFailure('sop step decision must be an object', ['$']);
+  strictKeys(value, ['decision', 'sop_document_id', 'observation_outcome', 'branch_condition', 'unknowns', 'guidance'], 'sop step decision');
+  if (!Object.hasOwn(value, 'decision')) throw schemaFailure('sop step decision is missing decision', ['$.decision']);
+  return {
+    decision: (() => {
+      try { return enumValue(value.decision, SOP_DECISIONS, 'decision'); }
+      catch { throw schemaFailure('decision has an unsupported value', ['$.decision']); }
+    })(),
+    sopDocumentId: nullableText(value.sop_document_id, 'sop_document_id', 128),
+    observationOutcome: (() => {
+      if (value.observation_outcome === null || value.observation_outcome === undefined) return null;
+      try { return enumValue(value.observation_outcome, SOP_STEP_OUTCOMES, 'observation_outcome'); }
+      catch { throw schemaFailure('observation_outcome has an unsupported value', ['$.observation_outcome']); }
+    })(),
+    branchCondition: nullableText(value.branch_condition, 'branch_condition', 500),
+    unknowns: uniqueBoundedStrings(value.unknowns ?? [], 20, 500, 'unknowns'),
+    guidance: (() => {
+      try { return boundedText(value.guidance ?? '', 1_000, 'guidance'); }
+      catch { throw schemaFailure('guidance is invalid', ['$.guidance']); }
+    })(),
+  };
+}
+
 export function parseTaskOutput(task: ModelTask, value: unknown): unknown {
   switch (task) {
     case 'REQUEST_UNDERSTANDING':
@@ -541,6 +582,8 @@ export function parseTaskOutput(task: ModelTask, value: unknown): unknown {
       return parseGroundedPlan(value);
     case 'HANDOFF_GENERATION':
       return parseGroundedPlan(value, 'TRANSFER_HUMAN');
+    case 'SOP_STEP_DECISION':
+      return parseSopStepDecision(value);
   }
 }
 

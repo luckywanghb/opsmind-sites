@@ -41,6 +41,7 @@ import {
   type ConversationThreadRecord,
   type ConversationTurnRecord,
 } from './contracts';
+import { parseTroubleshootingState } from '@/lib/sop/machine';
 import {
   ConversationDataIntegrityError,
   RunDataIntegrityError,
@@ -362,12 +363,27 @@ export function canonicalCheckpoint(value: unknown): RecentCheckpoint {
       MAX_CONVERSATION_ID_LENGTH,
       { trim: true },
     ),
+    troubleshooting: canonicalTroubleshooting(value.troubleshooting),
     updatedAt: timestamp(
       value.updatedAt ?? value.updated_at,
       'checkpoint.updatedAt',
     ),
   };
   return checkpoint;
+}
+
+/**
+ * MVP2.0: the troubleshooting session rides inside the checkpoint JSON.
+ * Absent is valid (null); present-but-malformed is a data integrity error so
+ * a corrupt session can never be silently replayed as fresh progress.
+ */
+function canonicalTroubleshooting(value: unknown): RecentCheckpoint['troubleshooting'] {
+  if (value === undefined || value === null) return null;
+  const parsed = parseTroubleshootingState(value);
+  if (!parsed) {
+    failConversation('checkpoint.troubleshooting failed typed validation');
+  }
+  return parsed;
 }
 
 export function canonicalConversationThread(

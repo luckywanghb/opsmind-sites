@@ -251,7 +251,8 @@ function legacyCheckpoint(runId: string, threadId: string): RecentCheckpoint {
     importantEntities: { work_order_id: 'WO20260001' },
     lastAssistantMessage: '旧回答',
     latestRunId: runId,
-    updatedAt: '2026-09-08T00:00:00.010Z',
+        troubleshooting: null,
+        updatedAt: '2026-09-08T00:00:00.010Z',
   };
 }
 

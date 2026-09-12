@@ -174,6 +174,7 @@ function comparisonStates(): Record<ModelTask, OpsAgentState> {
     TOOL_RESULT_REVIEW: base,
     CLARIFICATION: base,
     HANDOFF_GENERATION: base,
+    SOP_STEP_DECISION: base,
   };
 }
 

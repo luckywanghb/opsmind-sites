@@ -47,6 +47,7 @@ const taskLabels: Record<string, string> = {
   CLARIFICATION: '澄清问题',
   RESPONSE_GENERATION: '结果与回复',
   HANDOFF_GENERATION: '转人工说明',
+  SOP_STEP_DECISION: '排查步骤决策',
 };
 
 const nodeLabels: Record<string, string> = {

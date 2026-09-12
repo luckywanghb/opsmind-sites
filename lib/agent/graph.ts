@@ -10,6 +10,7 @@ import {
   createStructuredCorrectionBudget,
   parseActionDecision,
   parseGroundedPlan,
+  parseSopStepDecision,
   parseToolReview,
   parseToolSelection,
   parseUnderstanding,
@@ -23,6 +24,7 @@ import {
   decisionMessages,
   reviewMessages,
   safeTraceSummary,
+  sopDecisionMessages,
   toolSelectionMessages,
   understandingMessages,
 } from './prompts';
@@ -33,6 +35,16 @@ import {
   validateEvidenceReferences,
 } from './grounding';
 import { attachSafeTraceEvents } from './errors';
+import {
+  SopStateError,
+  applySopDecision,
+  isTerminalSopStatus,
+} from '@/lib/sop/machine';
+import {
+  renderSopPresentation,
+  renderSopResolved,
+  renderUnresolvedSummary,
+} from '@/lib/sop/render';
 import { ToolRegistry, ToolValidationError, toolEvidencePayload } from './tools';
 import {
   MAX_EVIDENCE_BYTES,
@@ -47,6 +59,8 @@ import {
   type ModelTask,
   type OpsAgentState,
   type RequestUnderstandingOutput,
+  type SopStepDecisionOutput,
+  type SopStepOutcome,
   type TaskStatus,
   type ToolInvocationResult,
   type TraceStep,
@@ -59,7 +73,18 @@ const AgentGraphState = new StateSchema({
   transientResult: z.custom<ToolInvocationResult | null>(() => true).default(null),
   executedSignatures: z.array(z.string()).default(() => []),
   correctionBudget: z.custom<StructuredCorrectionBudget>(() => true).default(() => createStructuredCorrectionBudget()),
+  sopUpdate: z.custom<SopUpdate | null>(() => true).default(null),
+  sopNoMatch: z.boolean().default(false),
 });
+
+/** Transient, run-scoped result of the sop_decide node consumed by the presenter. */
+interface SopUpdate {
+  route: 'present' | 'resolved' | 'unresolved' | 'fallback';
+  decision: SopStepDecisionOutput | null;
+  recordedOutcome: SopStepOutcome | null;
+  duplicate: boolean;
+  warning: string | null;
+}
 
 const MAX_EVIDENCE_ITEM_BYTES = 16 * 1024;
 // One understanding node, at most eight decision rounds, at most twelve
@@ -164,6 +189,7 @@ function taskForAction(action: AgentAction): TaskStatus {
     SEARCH: 'INVESTIGATING',
     ASK_USER: 'WAITING_USER',
     REPLY: 'READY_TO_REPLY',
+    SOP_GUIDE: 'INVESTIGATING',
     TRANSFER_HUMAN: 'TRANSFERRED',
     END_CONVERSATION: 'CLOSED',
   }[action] as TaskStatus;
@@ -353,6 +379,7 @@ function markNodeFailure(
 function actionRoute(state: GraphState): string {
   const action = canonical(state.agent).decision.action;
   if (!action) return 'generate_handoff';
+  if (action === 'SOP_GUIDE') return 'sop_decide';
   if (action === 'SEARCH') return state.agent.loop.toolCallCount >= state.agent.loop.maxToolCalls ? 'runtime_limit' : 'select_tool';
   if (action === 'ASK_USER') return 'generate_clarification';
   if (action === 'REPLY') return 'generate_response';
@@ -373,6 +400,21 @@ function reviewRoute(state: GraphState): string {
   if (agent.safety.blockedReason) return 'generate_handoff';
   if ((agent.tool.lastErrorCode && agent.loop.retryCount >= agent.loop.maxRetries) || agent.loop.roundCount >= agent.loop.maxRounds) return 'runtime_limit';
   return 'decide_action';
+}
+
+/** MVP2.0: 只有进行中的排查会话（含暂停）才进入 SOP 决策节点；新
+ * 问题的 SOP 匹配由 ACTION_DECISION 显式选择 SOP_GUIDE 触发，常规
+ * DIAGNOSE 查询保持 MVP1 路径不变（旧能力不退化）。 */
+function understandingRoute(state: GraphState): string {
+  const agent = canonical(state.agent);
+  if (agent.troubleshooting && !isTerminalSopStatus(agent.troubleshooting.status)) {
+    return 'sop_decide';
+  }
+  return 'decide_action';
+}
+
+function sopDecideRoute(state: GraphState): string {
+  return state.sopUpdate?.route === 'fallback' ? 'decide_action' : 'present_sop_update';
 }
 
 export type AgentProgressPhase = 'started' | 'completed' | 'failed';
@@ -441,7 +483,7 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
     }))
     .addNode('decide_action', withProgress('decide_action', async (state: GraphState): Promise<GraphUpdate> => {
       try {
-        const invocation = await invoke(gateway, 'ACTION_DECISION', profileForTask('ACTION_DECISION', options.useConfiguredProfiles), decisionMessages(state.agent, registry, options.prompts), parseActionDecision, 'decide_action', state.correctionBudget, reliabilityRecords);
+        const invocation = await invoke(gateway, 'ACTION_DECISION', profileForTask('ACTION_DECISION', options.useConfiguredProfiles), decisionMessages(state.agent, registry, options.prompts, state.sopNoMatch ? '本轮已确认没有匹配的 SOP 排查场景，请改走常规只读查询、追问或结束。' : null), parseActionDecision, 'decide_action', state.correctionBudget, reliabilityRecords);
         const output = invocation.value;
         const agent = withDecision(state.agent, output);
         return {
@@ -534,6 +576,91 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         throw error;
       }
     }))
+    .addNode('sop_decide', withProgress('sop_decide', async (state: GraphState): Promise<GraphUpdate> => {
+      try {
+        const invocation = await invoke(gateway, 'SOP_STEP_DECISION', profileForTask('SOP_STEP_DECISION', options.useConfiguredProfiles), sopDecisionMessages(state.agent, options.prompts), parseSopStepDecision, 'sop_decide', state.correctionBudget, reliabilityRecords);
+        const decision = invocation.value;
+        const now = new Date().toISOString();
+        // 代码负责状态机校验与持久化字段：模型输出只是决策建议，任何
+        // 非法迁移都会被机器拒绝，绝不静默吞掉。
+        const application = applySopDecision({
+          session: state.agent.troubleshooting,
+          decision,
+          requestId: state.agent.meta.requestId ?? `sop-${now}`,
+          threadId: state.agent.conversation.threadId,
+          message: state.agent.conversation.currentQuery,
+          now,
+        });
+        const noSessionFallback = application.route === 'fallback' && !state.agent.troubleshooting;
+        const recordedOutcome =
+          decision.decision === 'RECORD_OBSERVATION' && application.route === 'present'
+            ? decision.observationOutcome
+            : null;
+        return {
+          agent: { ...state.agent, troubleshooting: application.session },
+          sopUpdate: {
+            route: application.route,
+            decision,
+            recordedOutcome,
+            duplicate: application.duplicate,
+            warning: application.warning,
+          },
+          ...(noSessionFallback ? { sopNoMatch: true } : {}),
+          trace: traceModel(state.trace, 'sop_decide', 'SOP_STEP_DECISION', decision.decision, options.useConfiguredProfiles),
+        };
+      } catch (error) {
+        if (modelFailure(error)) {
+          annotateNodeFailure(error, state.trace, 'sop_decide', 'SOP_STEP_DECISION', options.useConfiguredProfiles);
+          throw error;
+        }
+        // Policy/state-machine rejection (illegal transition, unknown SOP,
+        // fabricated branch): keep the conversation safe and continue on the
+        // regular path instead of fabricating a step.
+        markNodeFailure(reliabilityRecords, 'sop_decide', 'tool_policy');
+        return {
+          sopUpdate: { route: 'fallback', decision: null, recordedOutcome: null, duplicate: false, warning: error instanceof SopStateError ? error.code : 'SOP_DECISION_REJECTED' },
+          sopNoMatch: true,
+          trace: appendTrace(state.trace, { node: 'sop_decide', task: 'SOP_STEP_DECISION', profile: 'CHEAP', status: 'blocked', summary: error instanceof SopStateError ? error.code : 'SOP_DECISION_REJECTED' }),
+        };
+      }
+    }))
+    .addNode('present_sop_update', withProgress('present_sop_update', async (state: GraphState): Promise<GraphUpdate> => {
+      const agent = state.agent;
+      const session = agent.troubleshooting;
+      const update = state.sopUpdate;
+      if (!session || !update) {
+        // Defensive: never present without a session; hand the run to the
+        // safe terminal path instead of emitting a fabricated reply.
+        const blocked = setBlocked(agent, 'SOP_PRESENTATION_UNAVAILABLE');
+        return { agent: blocked, trace: traceHarness(state.trace, 'present_sop_update', 'SOP_STEP_DECISION', 'blocked', 'SOP_PRESENTATION_UNAVAILABLE') };
+      }
+      let message: string;
+      let taskStatus: TaskStatus;
+      let isFinal: boolean;
+      if (session.status === 'RESOLVED') {
+        message = renderSopResolved(session);
+        taskStatus = 'RESOLVED';
+        isFinal = true;
+      } else if (session.status === 'EXITED_UNRESOLVED') {
+        message = renderUnresolvedSummary({ session, facts: agent.facts });
+        taskStatus = 'CLOSED';
+        isFinal = true;
+      } else {
+        message = renderSopPresentation({
+          session,
+          guidance: update.decision?.guidance ?? null,
+          message: update.recordedOutcome ? agent.conversation.currentQuery : null,
+          recordedOutcome: update.recordedOutcome,
+          duplicate: update.duplicate,
+        });
+        taskStatus = session.status === 'PAUSED' ? 'ACTIVE' : 'WAITING_USER';
+        isFinal = false;
+      }
+      return {
+        agent: { ...withTask(agent, taskStatus), response: { message, isFinal }, conversation: { ...agent.conversation, lastAssistantMessage: message } },
+        trace: traceHarness(state.trace, 'present_sop_update', 'SOP_STEP_DECISION', 'completed', `sop:${session.status}`),
+      };
+    }))
     .addNode('generate_clarification', withProgress('generate_clarification', async (state: GraphState): Promise<GraphUpdate> => {
       try {
         const invocation = await invoke(gateway, 'CLARIFICATION', profileForTask('CLARIFICATION', options.useConfiguredProfiles), groundedPlanMessages(state.agent, 'ASK_USER', registry, options.prompts), (value) => parseGroundedPlan(value, 'ASK_USER'), 'generate_clarification', state.correctionBudget, reliabilityRecords);
@@ -606,11 +733,20 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
       trace: traceHarness(state.trace, 'close_conversation', 'ACTION_DECISION', 'completed', 'conversation closed'),
     })))
     .addEdge(START, 'understand_request')
-    .addEdge('understand_request', 'decide_action')
+    .addConditionalEdges('understand_request', understandingRoute, {
+      sop_decide: 'sop_decide',
+      decide_action: 'decide_action',
+    })
+    .addConditionalEdges('sop_decide', sopDecideRoute, {
+      present_sop_update: 'present_sop_update',
+      decide_action: 'decide_action',
+    })
+    .addEdge('present_sop_update', END)
     .addConditionalEdges('decide_action', actionRoute, {
       select_tool: 'select_tool',
       generate_clarification: 'generate_clarification',
       generate_response: 'generate_response',
+      sop_decide: 'sop_decide',
       generate_handoff: 'generate_handoff',
       runtime_limit: 'runtime_limit',
       close_conversation: 'close_conversation',
@@ -640,6 +776,8 @@ export async function runAgentWithTrace(state: OpsAgentState, gateway: ModelGate
         transientResult: null,
         executedSignatures: [],
         correctionBudget: createStructuredCorrectionBudget(),
+        sopUpdate: null,
+        sopNoMatch: false,
       },
       { recursionLimit: GRAPH_RECURSION_LIMIT },
     );
