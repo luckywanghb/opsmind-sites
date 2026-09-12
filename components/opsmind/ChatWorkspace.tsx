@@ -46,13 +46,16 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import {
   getRunDetail,
+  foldProgressEvents,
   getThreadDetail,
+  isRunPending,
   isCurrentConversationView,
   listThreads,
   reduceProgressEvent,
   selectLatestRunId,
   sendChat,
   UiApiError,
+  watchRunProgress,
   type UiChatResponse,
   type UiConversationView,
   type UiProgressStep,
@@ -60,6 +63,7 @@ import {
   type UiThreadSummary,
   type UiTurn,
 } from '@/lib/ui-api';
+import { isScenarioRotationBlocked } from '@/lib/scenario-rotation';
 import { cn } from '@/lib/utils';
 import { SCENARIO_CATALOG, SCENARIO_CATEGORY_LABELS } from '@/lib/scenarios';
 import {
@@ -226,6 +230,7 @@ function EmptyConversation({
   const scenarioFocusedRef = useRef(false);
   const scenarioPausedRef = useRef(false);
   const scenarioReducedMotionRef = useRef(false);
+  const scenarioPressingRef = useRef(false);
   const scenarioGroups = useMemo(() => {
     const groups: (typeof SCENARIO_CATALOG.cases)[] = [];
     for (
@@ -309,32 +314,28 @@ function EmptyConversation({
       if (scenarioPageCount <= 1) return;
       const nextPage = (current: number) =>
         (current + direction + scenarioPageCount) % scenarioPageCount;
+      const rotationBlocked = () =>
+        isScenarioRotationBlocked({
+          animating: scenarioAnimatingRef.current,
+          hovered: scenarioHoveredRef.current,
+          focused: scenarioFocusedRef.current,
+          paused: scenarioPausedRef.current,
+          reducedMotion: scenarioReducedMotionRef.current,
+          pressing: scenarioPressingRef.current,
+        });
 
       if (manual) {
         cancelScenarioTransition();
         setScenarioPage(nextPage);
         return;
       }
-      if (
-        scenarioAnimatingRef.current ||
-        scenarioHoveredRef.current ||
-        scenarioFocusedRef.current ||
-        scenarioPausedRef.current ||
-        scenarioReducedMotionRef.current
-      ) {
-        return;
-      }
+      if (rotationBlocked()) return;
 
       scenarioAnimatingRef.current = true;
       setScenarioAnimating(true);
       setScenarioPhase('fading-out');
       scenarioTransitionRef.current = window.setTimeout(() => {
-        if (
-          scenarioHoveredRef.current ||
-          scenarioFocusedRef.current ||
-          scenarioPausedRef.current ||
-          scenarioReducedMotionRef.current
-        ) {
+        if (rotationBlocked()) {
           cancelScenarioTransition();
           return;
         }
@@ -425,6 +426,27 @@ function EmptyConversation({
       return next;
     });
   }, [cancelScenarioTransition]);
+
+  // A press in progress must freeze the carousel: swapping the page between
+  // pointerdown and click detaches the button, the click never dispatches,
+  // and the prompt fill is lost.  Hold the guard from pointerdown until the
+  // release so the nodes stay mounted through the click.
+  const holdScenarioPress = useCallback(() => {
+    scenarioPressingRef.current = true;
+    cancelScenarioTransition();
+  }, [cancelScenarioTransition]);
+
+  useEffect(() => {
+    const release = () => {
+      scenarioPressingRef.current = false;
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+  }, []);
 
   const handleScenarioPrompt = useCallback(
     (prompt: string) => {
@@ -540,6 +562,7 @@ function EmptyConversation({
               <button
                 type="button"
                 key={example.id}
+                onPointerDown={holdScenarioPress}
                 onClick={() => handleScenarioPrompt(example.query)}
               >
                 <span className="opsmind-prompt-list__content">
@@ -736,6 +759,7 @@ export function ChatWorkspace() {
   const [sending, setSending] = useState(false);
   const [pendingTurnId, setPendingTurnId] = useState<string | null>(null);
   const [progressSteps, setProgressSteps] = useState<UiProgressStep[]>([]);
+  const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [runDetails, setRunDetails] = useState<Record<string, UiRunDetail>>({});
   const [runErrors, setRunErrors] = useState<
@@ -749,6 +773,10 @@ export function ChatWorkspace() {
   const conversationGenerationRef = useRef(0);
   const activeThreadIdRef = useRef<string | null>(null);
   const activeSendGenerationRef = useRef<number | null>(null);
+  const resumeWatchRef = useRef<{
+    view: UiConversationView;
+    stop: () => void;
+  } | null>(null);
 
   const currentConversationView = useCallback(
     (): UiConversationView => ({
@@ -825,9 +853,82 @@ export function ChatWorkspace() {
     [currentConversationView],
   );
 
+  const stopResumeWatcher = useCallback(() => {
+    resumeWatchRef.current?.stop();
+    resumeWatchRef.current = null;
+    setResumingRunId(null);
+    setProgressSteps([]);
+  }, []);
+
+  // After a reload the live SSE stream is gone.  When the latest persisted
+  // run is still STARTED, restore the pending state from its persisted
+  // progress and keep polling until the terminal state lands, then refresh
+  // the conversation and the history list without a manual reload.
+  const resumeRunIfPending = useCallback(
+    async (runId: string, view: UiConversationView) => {
+      const detail = await loadRun(runId, view);
+      if (
+        !detail ||
+        !isRunPending(detail) ||
+        !isCurrentConversationView(view, currentConversationView())
+      ) {
+        return;
+      }
+      setResumingRunId(runId);
+      setProgressSteps(foldProgressEvents(detail.progressEvents));
+      const watcher = watchRunProgress(runId, {
+        initialProgressCount: detail.progressEvents.length,
+        onProgress: (event) => {
+          if (!isCurrentConversationView(view, currentConversationView()))
+            return;
+          setProgressSteps((current) => reduceProgressEvent(current, event));
+        },
+        onUpdate: (next) => {
+          if (!isCurrentConversationView(view, currentConversationView()))
+            return;
+          setRunDetails((current) => ({ ...current, [runId]: next }));
+        },
+        onTerminal: () => {
+          void (async () => {
+            try {
+              const restored =
+                view.threadId !== null
+                  ? await getThreadDetail(view.threadId)
+                  : null;
+              if (
+                !restored ||
+                !isCurrentConversationView(view, currentConversationView())
+              ) {
+                return;
+              }
+              setTurns(restored.turns);
+            } catch {
+              // The run detail already holds the terminal state; keep the
+              // restored conversation rather than failing the whole view.
+            } finally {
+              setResumingRunId((current) =>
+                current === runId ? null : current,
+              );
+              // Quiet history refresh, mirroring loadThreads(true): the
+              // module import keeps the stable identity out of the deps.
+              void listThreads()
+                .then(setThreads)
+                .catch(() => undefined);
+            }
+          })();
+        },
+      });
+      resumeWatchRef.current = { view, stop: watcher.stop };
+    },
+    [currentConversationView, loadRun],
+  );
+
+  useEffect(() => () => stopResumeWatcher(), [stopResumeWatcher]);
+
   const openThread = useCallback(
     async (threadId: string) => {
       if (sending) return;
+      stopResumeWatcher();
       const generation = advanceConversationGeneration();
       const view = { generation, threadId } satisfies UiConversationView;
       const requestId = detailRequestRef.current + 1;
@@ -850,7 +951,7 @@ export function ChatWorkspace() {
         const latestRunId = selectLatestRunId(detail.thread, detail.turns);
         if (latestRunId) {
           setSelectedRunId(latestRunId);
-          void loadRun(latestRunId, view);
+          void resumeRunIfPending(latestRunId, view);
         }
       } catch (error) {
         if (
@@ -872,8 +973,9 @@ export function ChatWorkspace() {
       activateThread,
       advanceConversationGeneration,
       currentConversationView,
-      loadRun,
+      resumeRunIfPending,
       sending,
+      stopResumeWatcher,
     ],
   );
 
@@ -883,6 +985,7 @@ export function ChatWorkspace() {
 
   const beginNewConversation = useCallback(() => {
     if (sending) return;
+    stopResumeWatcher();
     advanceConversationGeneration();
     detailRequestRef.current += 1;
     activateThread(null);
@@ -893,7 +996,12 @@ export function ChatWorkspace() {
     setInspectorOpen(false);
     setComposer('');
     inputRef.current?.focus();
-  }, [activateThread, advanceConversationGeneration, sending]);
+  }, [
+    activateThread,
+    advanceConversationGeneration,
+    sending,
+    stopResumeWatcher,
+  ]);
 
   const inspectRun = useCallback(
     (runId: string, response?: UiChatResponse) => {
@@ -916,6 +1024,7 @@ export function ChatWorkspace() {
       const message = value.trim();
       if (!message || sending || threadLoading) return;
 
+      stopResumeWatcher();
       const generation = advanceConversationGeneration();
       const requestThreadId = activeThreadIdRef.current;
       activeSendGenerationRef.current = generation;
@@ -1083,6 +1192,7 @@ export function ChatWorkspace() {
       loadRun,
       loadThreads,
       sending,
+      stopResumeWatcher,
       threadLoading,
       turns,
     ],
@@ -1263,7 +1373,7 @@ export function ChatWorkspace() {
                         )}
                       </div>
                     ))}
-                    {sending && pendingTurnId && (
+                    {((sending && pendingTurnId) || resumingRunId) && (
                       <PendingTurn steps={progressSteps} />
                     )}
                   </div>

@@ -416,3 +416,47 @@ void test('D1 terminal child failure rolls back parent and children', async () =
     assert.equal(steps?.count, 0);
   });
 });
+
+void test('D1 listThreads excludes threads whose latest run is a preview run', async () => {
+  await withD1(async (db) => {
+    const conversations = new D1ConversationRepository(db);
+    const runs = new D1RunRepository(db);
+
+    await conversations.beginRun({
+      threadId: 'thread-production',
+      userId: 'owner-a',
+      message: '生产查询',
+      requestId: 'request-production',
+      runId: 'run-production',
+    });
+    await runs.createStarted({
+      ...startedRun('run-production', 'request-production'),
+      threadId: 'thread-production',
+      runtimeMetadata: { preview: 'false' },
+    });
+
+    await conversations.beginRun({
+      threadId: 'thread-preview',
+      userId: 'owner-a',
+      message: 'preview 查询',
+      requestId: 'request-preview',
+      runId: 'run-preview',
+    });
+    await runs.createStarted({
+      ...startedRun('run-preview', 'request-preview'),
+      threadId: 'thread-preview',
+      runtimeMetadata: { preview: 'true' },
+    });
+
+    const threads = await conversations.listThreads({
+      userId: 'owner-a',
+      limit: 10,
+    });
+    const ids = threads.map((thread) => thread.threadId);
+    assert.ok(
+      ids.includes('thread-production'),
+      'production thread stays listed',
+    );
+    assert.ok(!ids.includes('thread-preview'), 'preview thread is filtered');
+  });
+});

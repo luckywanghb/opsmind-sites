@@ -955,3 +955,102 @@ export async function getRunDetail(
   );
   return normalizeRunDetail(payload, runId);
 }
+
+/**
+ * A run is pending while its persisted lifecycle is still STARTED.  Missing
+ * or unrecognized statuses are treated as terminal so a restore never polls
+ * forever against an older API projection.
+ */
+export function isRunPending(
+  detail: Pick<UiRunDetail, 'lifecycleStatus'>,
+): boolean {
+  return detail.lifecycleStatus?.trim().toUpperCase() === 'STARTED';
+}
+
+/** Replay persisted progress events into the visible pending-step list. */
+export function foldProgressEvents(
+  events: readonly UiProgressEvent[],
+): UiProgressStep[] {
+  let steps: UiProgressStep[] = [];
+  for (const event of events) {
+    steps = reduceProgressEvent(steps, event);
+  }
+  return steps;
+}
+
+export interface WatchRunProgressOptions {
+  /** Progress events already replayed by the caller (avoids duplicates). */
+  initialProgressCount?: number;
+  intervalMs?: number;
+  signal?: AbortSignal;
+  onProgress?: (event: UiProgressEvent) => void;
+  /** Fires on every successful poll, including the terminal one. */
+  onUpdate?: (detail: UiRunDetail) => void;
+  /** Fires once when the run leaves STARTED; polling stops afterwards. */
+  onTerminal?: (detail: UiRunDetail) => void;
+}
+
+export interface RunProgressWatcher {
+  stop: () => void;
+}
+
+/**
+ * Poll one persisted run until it reaches a terminal lifecycle.  This is the
+ * refresh-recovery counterpart of the sendChat live polling: after a reload
+ * there is no SSE stream, so the in-progress run is resumed from persisted
+ * progress and watched until the final state lands.  Poll failures are
+ * swallowed like the live poller; only `stop()` ends the watch early.
+ */
+export function watchRunProgress(
+  runId: string,
+  options: WatchRunProgressOptions = {},
+): RunProgressWatcher {
+  const intervalMs = options.intervalMs ?? 1200;
+  let stopped = false;
+  let inFlight = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let seenProgress = Math.max(0, options.initialProgressCount ?? 0);
+
+  const stop = () => {
+    stopped = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const schedule = () => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      void tick();
+    }, intervalMs);
+  };
+
+  const tick = async () => {
+    if (stopped || inFlight) return;
+    inFlight = true;
+    try {
+      const detail = await getRunDetail(runId, options.signal);
+      if (stopped) return;
+      for (const event of detail.progressEvents.slice(seenProgress)) {
+        options.onProgress?.(event);
+      }
+      seenProgress = Math.max(seenProgress, detail.progressEvents.length);
+      options.onUpdate?.(detail);
+      if (!isRunPending(detail)) {
+        options.onTerminal?.(detail);
+        stop();
+        return;
+      }
+    } catch {
+      // Mirror the live poller: transient poll failures just skip a beat.
+    } finally {
+      inFlight = false;
+    }
+    schedule();
+  };
+
+  options.signal?.addEventListener('abort', stop, { once: true });
+  schedule();
+  return { stop };
+}

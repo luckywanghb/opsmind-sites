@@ -396,8 +396,10 @@ function sumUsage(invocations: readonly RecordedInvocation[]): ModelUsage | null
   if (invocations.some((entry) => !hasCompleteUsage(entry.usage))) return null;
   const total: ModelUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   for (const entry of invocations) {
-    // The completeness guard above narrows all fields for the aggregate.
-    const usage = entry.usage!;
+    // The completeness guard above already filtered incomplete usages;
+    // re-checking narrows the nullable fields for the aggregate.
+    const usage = entry.usage;
+    if (!hasCompleteUsage(usage)) continue;
     total.inputTokens = (total.inputTokens ?? 0) + usage.inputTokens;
     total.outputTokens = (total.outputTokens ?? 0) + usage.outputTokens;
     total.totalTokens = (total.totalTokens ?? 0) + usage.totalTokens;

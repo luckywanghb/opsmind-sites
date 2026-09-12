@@ -670,20 +670,38 @@ void test('scenario controls pause on hover and focus, keep manual order, and ho
   assert.equal(callsNamed(manualBranch!.thenStatement, 'setTimeout').length, 0);
   const automaticGuard = walk(changeCallback, ts.isIfStatement).find(
     (statement) =>
-      hasIdentifier(statement.expression, 'scenarioReducedMotionRef') &&
+      hasIdentifier(statement.expression, 'rotationBlocked') &&
       hasReturn(statement.thenStatement),
   );
   assert.ok(
     automaticGuard,
     'reduced motion and interaction state bypass automatic rotation',
   );
+  const rotationBlockedGuard = walk(
+    changeCallback,
+    ts.isVariableDeclaration,
+  ).find(
+    (declaration) =>
+      ts.isIdentifier(declaration.name) &&
+      declaration.name.text === 'rotationBlocked',
+  );
+  assert.ok(
+    rotationBlockedGuard?.initializer &&
+      ts.isArrowFunction(rotationBlockedGuard.initializer),
+    'the rotation guard bundles every blocking interaction state',
+  );
   for (const state of [
+    'scenarioAnimatingRef',
     'scenarioHoveredRef',
     'scenarioFocusedRef',
     'scenarioPausedRef',
     'scenarioReducedMotionRef',
+    'scenarioPressingRef',
   ]) {
-    assert.equal(hasIdentifier(automaticGuard!.expression, state), true);
+    assert.equal(
+      hasIdentifier(rotationBlockedGuard!.initializer!, state),
+      true,
+    );
   }
 
   const intervalEffect = callsNamed(emptyConversation, 'useEffect').find(

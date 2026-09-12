@@ -793,9 +793,14 @@ export class D1ConversationRepository implements ConversationRepository {
     const limit = limitValue(input.limit);
     const rows = await allRows(
       this.db,
-      `SELECT * FROM conversation_threads
-       WHERE owner_user_id = ?
-       ORDER BY updated_at DESC, thread_id DESC LIMIT ?`,
+      `SELECT thread.* FROM conversation_threads thread
+       WHERE thread.owner_user_id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM agent_runs preview_run
+           WHERE preview_run.run_id = thread.latest_run_id
+             AND json_extract(preview_run.runtime_metadata_json, '$.preview') = 'true'
+         )
+       ORDER BY thread.updated_at DESC, thread.thread_id DESC LIMIT ?`,
       [userId, limit],
     );
     return rows.map(threadFromRow);

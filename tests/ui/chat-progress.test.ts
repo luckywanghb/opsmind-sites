@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  foldProgressEvents,
+  isRunPending,
   normalizeRunDetail,
   reduceProgressEvent,
   sendChat,
   UiApiError,
+  watchRunProgress,
   type UiProgressEvent,
   type UiProgressStep,
 } from '../../lib/ui-api';
@@ -329,4 +332,152 @@ void test('run detail of a different run is rejected so progress never crosses r
     (error: unknown) =>
       error instanceof UiApiError && error.code === 'INVALID_RESPONSE',
   );
+});
+
+void test('isRunPending only treats a persisted STARTED lifecycle as in progress', () => {
+  assert.equal(isRunPending({ lifecycleStatus: 'STARTED' }), true);
+  assert.equal(isRunPending({ lifecycleStatus: 'started' }), true);
+  assert.equal(isRunPending({ lifecycleStatus: 'SUCCEEDED' }), false);
+  assert.equal(isRunPending({ lifecycleStatus: 'FAILED' }), false);
+  assert.equal(isRunPending({ lifecycleStatus: null }), false);
+});
+
+void test('foldProgressEvents replays persisted events into visible steps', () => {
+  const steps = foldProgressEvents([
+    { node: 'understand_request', phase: 'started', detail: null },
+    {
+      node: 'understand_request',
+      phase: 'completed',
+      detail: 'WORKFLOW_ISSUE',
+    },
+    { node: 'execute_tool', phase: 'started', detail: null },
+  ]);
+  assert.deepEqual(
+    steps.map((step) => [step.node, step.status]),
+    [
+      ['understand_request', 'done'],
+      ['execute_tool', 'active'],
+    ],
+  );
+});
+
+void test('watchRunProgress replays increments and stops after the terminal poll', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'], now: 0 });
+  const originalFetch = globalThis.fetch;
+  const runFetches: string[] = [];
+  let lifecycle = 'STARTED';
+  let progress: UiProgressEvent[] = [
+    { node: 'understand_request', phase: 'started', detail: null },
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    if (url.includes('/api/v1/runs/run-resume')) {
+      runFetches.push(url);
+      return new Response(
+        JSON.stringify({
+          run_id: 'run-resume',
+          thread_id: 'thread-resume',
+          lifecycle_status: lifecycle,
+          progress,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  }) as typeof fetch;
+  try {
+    const events: UiProgressEvent[] = [];
+    const updates: string[] = [];
+    let terminal: string | null = null;
+    const watcher = watchRunProgress('run-resume', {
+      initialProgressCount: 1,
+      onProgress: (event) => {
+        events.push(event);
+      },
+      onUpdate: (detail) => {
+        updates.push(detail.lifecycleStatus ?? 'unknown');
+      },
+      onTerminal: (detail) => {
+        terminal = detail.lifecycleStatus;
+      },
+    });
+    progress = [
+      { node: 'understand_request', phase: 'started', detail: null },
+      {
+        node: 'understand_request',
+        phase: 'completed',
+        detail: 'WORKFLOW_ISSUE',
+      },
+      { node: 'generate_response', phase: 'started', detail: null },
+    ];
+    t.mock.timers.tick(1200);
+    await flushMicrotasks();
+    // Only the events after the restored count are replayed.
+    assert.equal(events.length, 2);
+    assert.deepEqual(updates, ['STARTED']);
+
+    progress = [
+      ...progress,
+      { node: 'generate_response', phase: 'completed', detail: null },
+    ];
+    lifecycle = 'SUCCEEDED';
+    t.mock.timers.tick(1200);
+    await flushMicrotasks();
+    assert.equal(terminal, 'SUCCEEDED');
+    assert.deepEqual(updates, ['STARTED', 'SUCCEEDED']);
+
+    const pollsAtTerminal = runFetches.length;
+    t.mock.timers.tick(6000);
+    await flushMicrotasks();
+    assert.equal(runFetches.length, pollsAtTerminal);
+    watcher.stop();
+  } finally {
+    globalThis.fetch = originalFetch;
+    t.mock.timers.reset();
+  }
+});
+
+void test('watchRunProgress stops polling when its abort signal fires', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'], now: 0 });
+  const originalFetch = globalThis.fetch;
+  const runFetches: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    if (url.includes('/api/v1/runs/run-abort')) {
+      runFetches.push(url);
+      return new Response(
+        JSON.stringify({
+          run_id: 'run-abort',
+          lifecycle_status: 'STARTED',
+          progress: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  }) as typeof fetch;
+  try {
+    const controller = new AbortController();
+    watchRunProgress('run-abort', { signal: controller.signal });
+    t.mock.timers.tick(1200);
+    await flushMicrotasks();
+    assert.equal(runFetches.length, 1);
+    controller.abort();
+    t.mock.timers.tick(6000);
+    await flushMicrotasks();
+    assert.equal(runFetches.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    t.mock.timers.reset();
+  }
 });
