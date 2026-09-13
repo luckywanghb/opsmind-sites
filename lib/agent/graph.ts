@@ -500,7 +500,7 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
     }))
     .addNode('decide_action', withProgress('decide_action', async (state: GraphState): Promise<GraphUpdate> => {
       try {
-        const invocation = await invoke(gateway, 'ACTION_DECISION', profileForTask('ACTION_DECISION', options.useConfiguredProfiles), decisionMessages(state.agent, registry, options.prompts, state.sopNoMatch ? '本轮已确认没有匹配的 SOP 排查场景，请改走常规只读查询、追问或结束。' : null), parseActionDecision, 'decide_action', state.correctionBudget, reliabilityRecords);
+        const invocation = await invoke(gateway, 'ACTION_DECISION', profileForTask('ACTION_DECISION', options.useConfiguredProfiles), decisionMessages(state.agent, registry, options.prompts, state.sopNoMatch ? '本轮已确认没有匹配的 SOP 排查场景，请改走常规只读查询或直接回复用户；不要再次选择 SOP_GUIDE，也不要仅因此结束会话（END_CONVERSATION 只适用于用户明确告别或要求结束）。' : null), parseActionDecision, 'decide_action', state.correctionBudget, reliabilityRecords);
         const output = invocation.value;
         const agent = withDecision(state.agent, output);
         return {
