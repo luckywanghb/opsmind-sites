@@ -73,5 +73,11 @@ export interface RegressionSuite {
   suite_id: 'opsmind-regression';
   suite_version: string;
   description: string;
+  /**
+   * Optional suite-level default for the retry 口径 (MVP2.07): live rounds
+   * per case. Omitted = 1 (single-round 1.2a semantics). CLI --rounds
+   * overrides this value.
+   */
+  default_rounds?: number;
   cases: readonly RegressionCase[];
 }

@@ -37,6 +37,9 @@ function caseResult(overrides: Partial<CaseRunResult> = {}): CaseRunResult {
     origin: null,
     expectedBehavior: null,
     passed: true,
+    flaky: false,
+    rounds: 1,
+    roundResults: [],
     evaluation: { caseId: 'C-01', passed: true, blocking: [], nonBlocking: [] },
     checks: {
       evidenceBindingViolations: [],
@@ -60,6 +63,7 @@ function suite(cases: CaseRunResult[]): SuiteRunResult {
     suiteId: 'opsmind-regression',
     suiteVersion: 'test-1',
     mode: 'selftest',
+    rounds: 1,
     startedAt: '2026-09-10T00:00:00.000Z',
     finishedAt: '2026-09-10T00:00:01.000Z',
     durationMs: 1000,

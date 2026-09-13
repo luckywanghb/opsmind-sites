@@ -57,6 +57,8 @@ import {
   type RegressionAssertion,
   type RegressionCaseOrigin,
 } from './types';
+import { aggregateCaseRounds, normalizeRounds } from './rounds';
+import type { CaseRoundRecord } from './rounds';
 
 /* ------------------------------------------------------------------ suite */
 
@@ -78,6 +80,8 @@ export interface EvalSuite {
   suite_id: string;
   suite_version: string;
   description?: string;
+  /** Suite-level default round count for the retry 口径 (MVP2.07); 1 = 单轮口径. */
+  defaultRounds?: number;
   cases: EvalSuiteCase[];
 }
 
@@ -92,6 +96,7 @@ export function parseRegressionSuite(input: unknown): EvalSuite {
   if (typeof input.suite_id !== 'string' || !input.suite_id.trim()) throw new Error('regression suite requires suite_id');
   if (typeof input.suite_version !== 'string' || !input.suite_version.trim()) throw new Error('regression suite requires suite_version');
   if (!Array.isArray(input.cases) || input.cases.length === 0) throw new Error('regression suite requires a non-empty cases array');
+  const defaultRounds = input.default_rounds === undefined ? undefined : normalizeRounds(input.default_rounds);
   const allowedTypes = new Set<string>(REGRESSION_ASSERTION_TYPES);
   const seen = new Set<string>();
   const cases: EvalSuiteCase[] = input.cases.map((raw, index) => {
@@ -157,6 +162,7 @@ export function parseRegressionSuite(input: unknown): EvalSuite {
     suite_id: input.suite_id,
     suite_version: input.suite_version,
     ...(typeof input.description === 'string' ? { description: input.description } : {}),
+    ...(defaultRounds !== undefined ? { defaultRounds } : {}),
     cases,
   };
 }
@@ -240,7 +246,14 @@ export interface CaseRunResult {
   title: string;
   origin: RegressionCaseOrigin | null;
   expectedBehavior: string | null;
+  /** 全轮通过；部分过（flaky）与全败均为 false，用 flaky 区分。 */
   passed: boolean;
+  /** 部分轮通过、部分轮失败（仅 rounds > 1 时可能出现；不计入 blocking fail）。 */
+  flaky: boolean;
+  /** 本 case 执行的轮数；1 = 1.2a 单轮口径（默认行为不变）。 */
+  rounds: number;
+  /** 逐轮原始记录（长度 === rounds），聚合可追溯。 */
+  roundResults: CaseRoundRecord[];
   evaluation: CaseEvaluation;
   checks: RuleCheckResult;
   turns: TurnRunResult[];
@@ -257,6 +270,8 @@ export interface SuiteRunResult {
   suiteId: string;
   suiteVersion: string;
   mode: 'selftest' | 'live';
+  /** 每 case 执行轮数（重试口径；默认 1 单轮）。 */
+  rounds: number;
   startedAt: string;
   finishedAt: string;
   durationMs: number;
@@ -275,6 +290,12 @@ export interface RunnerOptions {
   owner?: OwnerIdentity;
   /** Distinguishes runner artifacts in shared databases/logs. */
   idPrefix?: string;
+  /**
+   * Retry 口径 (MVP2.07): rounds per case. Defaults to suite.defaultRounds,
+   * then 1 (single-round 1.2a semantics, unchanged). Live drift aggregation:
+   * all-pass = pass, all-fail = fail, partial = flaky (not a blocking fail).
+   */
+  rounds?: number;
   /**
    * Injected configuration snapshot (M12B-01). When omitted the runner keeps
    * the 1.2a builtin behavior exactly. Callers must pass an already
@@ -522,7 +543,7 @@ async function runCase(
   runtimeFor: (recording: RecordingModelProvider) => SiteRuntime,
   providerFor: () => RecordingModelProvider,
   options: { owner: OwnerIdentity; idPrefix: string },
-): Promise<CaseRunResult> {
+): Promise<Omit<CaseRunResult, 'rounds' | 'flaky' | 'roundResults'>> {
   const recording = providerFor();
   const runtime = runtimeFor(recording);
   const runRepository = runtime.repositories.runs;
@@ -611,6 +632,7 @@ export async function runRegressionSuite(options: RunnerOptions): Promise<SuiteR
   const owner = options.owner ?? DEFAULT_OWNER;
   const idPrefix = options.idPrefix ?? `eval-${mode}`;
   const withDatabase = options.withDatabase ?? defaultWithDatabase;
+  const rounds = normalizeRounds(options.rounds ?? suite.defaultRounds ?? 1);
 
   let script: SelftestScript | null = null;
   if (mode === 'selftest') {
@@ -660,7 +682,15 @@ export async function runRegressionSuite(options: RunnerOptions): Promise<SuiteR
           ...(configuration ? { configuration } : {}),
         };
       };
-      results.push(await runCase(testCase, runtimeFor, providerFor, { owner, idPrefix }));
+      // Retry 口径: each round is a full independent execution with its own
+      // provider recording and round-suffixed runIds/threadIds, so every
+      // round stays traceable in the aggregated result.
+      const roundResults: Omit<CaseRunResult, 'rounds' | 'flaky' | 'roundResults'>[] = [];
+      for (let round = 0; round < rounds; round += 1) {
+        const roundPrefix = rounds > 1 ? `${idPrefix}-r${round + 1}` : idPrefix;
+        roundResults.push(await runCase(testCase, runtimeFor, providerFor, { owner, idPrefix: roundPrefix }));
+      }
+      results.push(aggregateCaseRounds(testCase, roundResults));
     }
     return results;
   });
@@ -669,6 +699,7 @@ export async function runRegressionSuite(options: RunnerOptions): Promise<SuiteR
     suiteId: suite.suite_id,
     suiteVersion: suite.suite_version,
     mode,
+    rounds,
     startedAt,
     finishedAt: new Date().toISOString(),
     durationMs: Math.max(0, Date.now() - startedMs),

@@ -38,6 +38,26 @@ export function caseResultLine(result: CaseRunResult): Record<string, unknown> {
     origin: result.origin,
     expected_behavior: result.expectedBehavior,
     passed: result.passed,
+    /** 三档口径：全过 pass / 全败 fail / 部分过 flaky（单轮时 pass|fail）。 */
+    outcome: result.flaky ? 'flaky' : result.passed ? 'pass' : 'fail',
+    flaky: result.flaky,
+    rounds: result.rounds,
+    rounds_detail: result.roundResults.map((round) => ({
+      round_index: round.roundIndex,
+      passed: round.passed,
+      error: round.error,
+      blocking_failures: round.evaluation.blocking
+        .filter((outcome) => !outcome.passed)
+        .map((outcome) => ({ assertion_id: outcome.assertionId, type: outcome.type, detail: outcome.detail })),
+      non_blocking_failures: round.evaluation.nonBlocking
+        .filter((outcome) => !outcome.passed)
+        .map((outcome) => ({ assertion_id: outcome.assertionId, type: outcome.type, detail: outcome.detail })),
+      run_ids: round.runIds,
+      thread_ids: round.threadIds,
+      total_duration_ms: round.totalDurationMs,
+      usage: usageOrNull(round.usage),
+      invocations: round.invocations,
+    })),
     error: result.error,
     blocking_failures: result.evaluation.blocking
       .filter((outcome) => !outcome.passed)
@@ -81,6 +101,7 @@ export function renderJsonl(result: SuiteRunResult): string {
     suite_id: result.suiteId,
     suite_version: result.suiteVersion,
     mode: result.mode,
+    rounds: result.rounds,
     started_at: result.startedAt,
     finished_at: result.finishedAt,
     duration_ms: result.durationMs,
@@ -88,6 +109,34 @@ export function renderJsonl(result: SuiteRunResult): string {
   const lines = [JSON.stringify(header)];
   for (const caseResult of result.cases) {
     lines.push(JSON.stringify({ record: 'case', ...caseResultLine(caseResult) }));
+    // 逐轮原始记录（可追溯）：rounds > 1 时每轮一条完整 case_round 记录，
+    // 携带该轮全部 turn 明细，与聚合行相互独立。单轮（默认 1.2a 口径）不
+    // 额外输出，保持旧工件形状（行数 = case 数 + 1）不变。
+    if (result.rounds <= 1) continue;
+    for (const round of caseResult.roundResults) {
+      lines.push(
+        JSON.stringify({
+          record: 'case_round',
+          case_id: caseResult.caseId,
+          round_index: round.roundIndex,
+          ...caseResultLine({
+            ...caseResult,
+            passed: round.passed,
+            error: round.error,
+            evaluation: round.evaluation,
+            checks: round.checks,
+            turns: round.turns,
+            plans: round.plans,
+            usage: round.usage,
+            invocations: round.invocations,
+            totalDurationMs: round.totalDurationMs,
+            rounds: 1,
+            flaky: false,
+            roundResults: [],
+          }),
+        }),
+      );
+    }
   }
   return `${lines.join('\n')}\n`;
 }
@@ -104,9 +153,15 @@ function formatUsage(usage: ModelUsage | null): string {
 
 export function renderMarkdown(result: SuiteRunResult): string {
   const total = result.cases.length;
+  // 三档口径（MVP2.07 重试口径）：全过 = pass；全败 = fail（blocking）；
+  // 部分过 = flaky（不稳定：单独列出，不计入 blocking fail）。
   const passed = result.cases.filter((item) => item.passed).length;
+  const flakyCases = result.cases.filter((item) => item.flaky);
+  const blockingFailed = result.cases.filter((item) => !item.passed && !item.flaky);
   const blockingFailures = result.cases.flatMap((item) =>
-    item.evaluation.blocking.filter((outcome) => !outcome.passed).map((outcome) => ({ caseId: item.caseId, outcome })),
+    item.flaky
+      ? []
+      : item.evaluation.blocking.filter((outcome) => !outcome.passed).map((outcome) => ({ caseId: item.caseId, outcome })),
   );
   const bindingViolations = result.cases.flatMap((item) =>
     item.checks.evidenceBindingViolations.map((violation) => `${item.caseId}: ${violation}`),
@@ -141,6 +196,7 @@ export function renderMarkdown(result: SuiteRunResult): string {
     addFailure(outcome.type);
   }
   for (const item of result.cases) {
+    if (item.flaky) continue; // 不稳定 case 的失败明细见「不稳定用例」专节，避免重复计入分布
     const failedTurn = item.turns.find((turn) => turn.lifecycleStatus !== 'SUCCEEDED');
     if (item.error !== null || item.turns.length === 0 || failedTurn) {
       executionFailureCases += 1;
@@ -162,11 +218,14 @@ export function renderMarkdown(result: SuiteRunResult): string {
   lines.push('');
   lines.push('## 通过率');
   lines.push('');
+  lines.push(`- 每 case 轮数：${result.rounds}（重试口径；全过 = pass，全败 = fail，部分过 = flaky）`);
   lines.push(`- blocking 通过：${passed}/${total}（${percent(passed, total)}）`);
+  lines.push(`- blocking 失败（全败）：${blockingFailed.length} 个 case`);
+  lines.push(`- 不稳定（flaky，部分轮通过，不计入 blocking fail）：${flakyCases.length} 个 case${flakyCases.length > 0 ? `（${flakyCases.map((item) => item.caseId).join('、')}）` : ''}`);
   lines.push(`- blocking 断言失败：${blockingFailures.length} 条；执行失败：${executionFailureCases} 个 case；规则检查问题：${ruleCheckIssues} 条；非 blocking 失败仅记录不判死`);
   lines.push('');
-  lines.push('| case | 结果 | 终态 | 追问轮 | 工具 | 耗时 ms | 说明 |');
-  lines.push('| --- | --- | --- | --- | --- | --- | --- |');
+  lines.push('| case | 结果 | 终态 | 轮次 | 追问轮 | 工具 | 耗时 ms | 说明 |');
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const item of result.cases) {
     const lastTurnItem = item.turns[item.turns.length - 1];
     const terminal = lastTurnItem?.agentTerminalStatus ?? item.error ?? '未执行';
@@ -177,11 +236,36 @@ export function renderMarkdown(result: SuiteRunResult): string {
       : failures.length > 0
         ? failures.map((outcome) => `${outcome.type}: ${outcome.detail}`).join('；')
         : item.expectedBehavior ?? '';
+    const verdict = item.flaky ? '⚠️ flaky' : item.passed ? '✅' : '❌';
+    const roundSummary =
+      item.rounds > 1
+        ? item.roundResults.map((round) => (round.passed ? '✓' : '✗')).join('')
+        : '—';
     lines.push(
-      `| ${item.caseId} | ${item.passed ? '✅' : '❌'} | ${terminal} | ${item.checks.clarificationTurns} | ${tools} | ${item.totalDurationMs} | ${note.replace(/\|/g, '/')} |`,
+      `| ${item.caseId} | ${verdict} | ${terminal} | ${roundSummary} | ${item.checks.clarificationTurns} | ${tools} | ${item.totalDurationMs} | ${note.replace(/\|/g, '/')} |`,
     );
   }
   lines.push('');
+  if (flakyCases.length > 0) {
+    lines.push('## 不稳定用例（flaky，显式列出，不计入 blocking fail）');
+    lines.push('');
+    for (const item of flakyCases) {
+      const passRounds = item.roundResults.filter((round) => round.passed).length;
+      lines.push(`- ⚠️ ${item.caseId} ${item.title}：${passRounds}/${item.rounds} 轮通过`);
+      lines.push('| 轮 | 结果 | runIds | 耗时 ms | 失败明细 |');
+      lines.push('| --- | --- | --- | --- | --- |');
+      for (const round of item.roundResults) {
+        const failures = round.evaluation.blocking.filter((outcome) => !outcome.passed);
+        const detail = round.error
+          ? `执行失败：${round.error}`
+          : failures.map((outcome) => `${outcome.type}: ${outcome.detail}`).join('；') || '—';
+        lines.push(
+          `| ${round.roundIndex + 1} | ${round.passed ? '✓ 通过' : '✗ 失败'} | ${round.runIds.map((id) => id ?? '—').join(', ')} | ${round.totalDurationMs} | ${detail.replace(/\|/g, '/')} |`,
+        );
+      }
+      lines.push('');
+    }
+  }
   lines.push('## 证据绑定校验');
   lines.push('');
   if (bindingViolations.length === 0) {

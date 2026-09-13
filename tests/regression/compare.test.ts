@@ -81,7 +81,16 @@ void test('case-level flips: improved / regressed / still passing / still failin
     { caseId: 'C-STAY-FAIL', passed: false, blockingFailures: [{ assertion_id: 'a2', type: 'intent_in', detail: 'wrong' }] },
   ]);
   const report = compareRuns(a, b);
-  assert.deepEqual(report.counts, { improved: 1, regressed: 1, still_passing: 1, still_failing: 1 });
+  assert.deepEqual(report.counts, {
+    improved: 1,
+    regressed: 1,
+    still_passing: 1,
+    still_failing: 1,
+    // MVP2.07 重试口径新增的不稳定档（单轮旧工件恒为 0）。
+    destabilized: 0,
+    stabilized: 0,
+    still_flaky: 0,
+  });
   const byCase = new Map(report.caseFlips.map((item) => [item.caseId, item.flip]));
   assert.equal(byCase.get('C-IMPROVE'), 'improved');
   assert.equal(byCase.get('C-REGRESS'), 'regressed');

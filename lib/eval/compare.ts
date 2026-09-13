@@ -9,16 +9,26 @@
  * docs/TASK-MVP12B-000-overview.md).
  *
  * Verdict conventions (aligned with lib/eval/assertions.ts + report.ts):
- * - Case-level pass/fail uses the runner's recorded `passed` flag, i.e. the
- *   1.2a 口径 "all blocking assertions passed AND the whole case executed"
- *   (an execution error therefore counts as the failing side even when no
- *   blocking assertion failure was recorded).
- * - 改善 = A failed → B passed；退化 = A passed → B failed；
- *   持续通过 / 持续失败 are the two 持平 classes, listed separately.
+ * - Case-level verdicts use the runner's recorded fields: `outcome`
+ *   (pass/fail/flaky, MVP2.07 重试口径) when present, falling back to the
+ *   1.2a `passed` flag for legacy artifacts (outcome = passed?pass:fail,
+ *   rounds = 1, flaky impossible). The 1.2a 口径 means "all blocking
+ *   assertions passed AND the whole case executed" (an execution error
+ *   therefore counts as the failing side even when no blocking assertion
+ *   failure was recorded).
+ * - Retry 口径 (MVP2.07): flaky (部分轮通过) is never a blocking fail.
+ *   退化 requires B to be a consistent fail; pass→flaky is destabilized
+ *   (非阻塞提示); flaky→fail is counted as 退化 (不稳定固化为持续失败，
+ *   需人工关注); flaky→pass is stabilized; fail→flaky is improved（仍不稳定，
+ *   附提示）. 改善 = A failed → B (pass|flaky)；持续通过 / 持续失败 are
+ *   the two 持平 classes, listed separately.
  * - Assertion-level flips are derived from the recorded failure lists
  *   (result.jsonl only persists failures), so the detail section covers
  *   fixed / newly-failing / persistent-failing assertions, blocking and
  *   non-blocking alike; pass→pass assertions are not observable here.
+ * - `case_round` records (逐轮原始记录) are validated for shape but do not
+ *   participate in alignment; the aggregate `case` record carries the
+ *   rounds_detail summaries used for display.
  */
 
 import { readFile } from 'node:fs/promises';
@@ -38,11 +48,19 @@ export interface UsageTotals {
   totalTokens: number;
 }
 
+export type LoadedCaseOutcome = 'pass' | 'fail' | 'flaky';
+
 export interface LoadedCaseResult {
   caseId: string;
   title: string;
-  /** Runner 口径：blocking 断言全过且全案执行完毕。 */
+  /** Runner 口径：全过 = true（部分过 flaky 与全败均为 false）。 */
   passed: boolean;
+  /** 三档口径（MVP2.07）；旧工件缺省为 passed?pass:fail。 */
+  outcome: LoadedCaseOutcome;
+  /** 每 case 轮数；旧工件缺省为 1。 */
+  rounds: number;
+  /** 部分轮通过（不稳定，不计入 blocking fail）。 */
+  flaky: boolean;
   error: string | null;
   blockingFailures: AssertionFailureRecord[];
   nonBlockingFailures: AssertionFailureRecord[];
@@ -59,6 +77,8 @@ export interface LoadedRun {
   suiteId: string;
   suiteVersion: string;
   mode: string;
+  /** 每 case 轮数（重试口径；旧工件缺省为 1）。 */
+  rounds: number;
   startedAt: string;
   finishedAt: string;
   durationMs: number;
@@ -118,6 +138,21 @@ function parseCaseLine(record: Record<string, unknown>, label: string): LoadedCa
   const caseId = requireString(record, 'case_id', label);
   const caseLabel = `${label} case ${caseId}`;
   if (typeof record.passed !== 'boolean') throw new Error(`${caseLabel}: missing or invalid "passed"`);
+  // MVP2.07 重试口径：新工件携带 outcome/flaky/rounds；旧工件回退到
+  // 1.2a 单轮口径（outcome = passed?pass:fail，rounds = 1）。
+  const rawOutcome = record.outcome;
+  const outcome: LoadedCaseOutcome =
+    rawOutcome === 'pass' || rawOutcome === 'fail' || rawOutcome === 'flaky'
+      ? rawOutcome
+      : record.passed
+        ? 'pass'
+        : 'fail';
+  const rawRounds = record.rounds;
+  const rounds = rawRounds === undefined ? 1 : rawRounds;
+  if (typeof rounds !== 'number' || !Number.isInteger(rounds) || rounds < 1) {
+    throw new Error(`${caseLabel}: missing or invalid "rounds"`);
+  }
+  const flaky = outcome === 'flaky';
   const checks = record.checks;
   if (!isRecord(checks)) throw new Error(`${caseLabel}: missing "checks" object`);
   const countList = (field: string): number => {
@@ -129,6 +164,9 @@ function parseCaseLine(record: Record<string, unknown>, label: string): LoadedCa
     caseId,
     title: typeof record.title === 'string' ? record.title : caseId,
     passed: record.passed,
+    outcome,
+    rounds,
+    flaky,
     error: typeof record.error === 'string' ? record.error : null,
     blockingFailures: parseFailureList(record.blocking_failures ?? [], caseLabel),
     nonBlockingFailures: parseFailureList(record.non_blocking_failures ?? [], caseLabel),
@@ -157,6 +195,10 @@ export function parseResultJsonl(text: string, label: string): LoadedRun {
   const suiteId = requireString(header, 'suite_id', label);
   const suiteVersion = requireString(header, 'suite_version', label);
   const mode = requireString(header, 'mode', label);
+  const headerRounds = header.rounds;
+  if (headerRounds !== undefined && (typeof headerRounds !== 'number' || !Number.isInteger(headerRounds) || headerRounds < 1)) {
+    throw new Error(`${label}: missing or invalid "rounds"`);
+  }
   const cases: LoadedCaseResult[] = [];
   const seen = new Set<string>();
   for (let index = 1; index < lines.length; index += 1) {
@@ -167,7 +209,16 @@ export function parseResultJsonl(text: string, label: string): LoadedRun {
     } catch (error) {
       throw new Error(`${lineLabel}: not valid JSON (${error instanceof Error ? error.message : String(error)})`);
     }
-    if (!isRecord(parsed) || parsed.record !== 'case') {
+    if (!isRecord(parsed)) {
+      throw new Error(`${lineLabel}: expected a JSON object record`);
+    }
+    if (parsed.record === 'case_round') {
+      // 逐轮原始记录：仅做形状校验，不参与对齐（聚合行已带 rounds_detail）。
+      requireString(parsed, 'case_id', lineLabel);
+      if (typeof parsed.round_index !== 'number') throw new Error(`${lineLabel}: case_round missing "round_index"`);
+      continue;
+    }
+    if (parsed.record !== 'case') {
       throw new Error(`${lineLabel}: expected a case record (record="case")`);
     }
     const caseResult = parseCaseLine(parsed, lineLabel);
@@ -180,6 +231,7 @@ export function parseResultJsonl(text: string, label: string): LoadedRun {
     suiteId,
     suiteVersion,
     mode,
+    rounds: headerRounds ?? 1,
     startedAt: typeof header.started_at === 'string' ? header.started_at : '',
     finishedAt: typeof header.finished_at === 'string' ? header.finished_at : '',
     durationMs: typeof header.duration_ms === 'number' ? header.duration_ms : 0,
@@ -201,13 +253,24 @@ export async function loadRunDirectory(dir: string): Promise<LoadedRun> {
 
 /* -------------------------------------------------------------- compare */
 
-export type CaseFlip = 'improved' | 'regressed' | 'still_passing' | 'still_failing';
+export type CaseFlip =
+  | 'improved'
+  | 'regressed'
+  | 'still_passing'
+  | 'still_failing'
+  // MVP2.07 重试口径下的不稳定档（非阻塞，显式可见）：
+  | 'destabilized' // A 通过 → B 不稳定
+  | 'stabilized' // A 不稳定 → B 通过
+  | 'still_flaky'; // 两侧均不稳定
 
 export const CASE_FLIP_LABELS: Record<CaseFlip, string> = {
   improved: '改善',
   regressed: '退化',
   still_passing: '持续通过',
   still_failing: '持续失败',
+  destabilized: '转不稳定（提示）',
+  stabilized: '不稳定转通过',
+  still_flaky: '持续不稳定',
 };
 
 export interface CaseFlipRecord {
@@ -216,6 +279,10 @@ export interface CaseFlipRecord {
   flip: CaseFlip;
   aPassed: boolean;
   bPassed: boolean;
+  aOutcome: LoadedCaseOutcome;
+  bOutcome: LoadedCaseOutcome;
+  aRounds: number;
+  bRounds: number;
   aError: string | null;
   bError: string | null;
 }
@@ -235,6 +302,10 @@ export interface AssertionFlipRecord {
 export interface RunSummary {
   cases: number;
   passed: number;
+  /** 不稳定（flaky）case 数：部分轮通过，不计入 blocking fail。 */
+  flaky: number;
+  /** 每 case 轮数（重试口径；旧工件为 1）。 */
+  rounds: number;
   passRate: number | null;
   evidenceBindingViolations: number;
   formatFailures: number;
@@ -266,7 +337,8 @@ export interface CompareReport {
 
 function summarize(run: LoadedRun): RunSummary {
   const total = run.cases.length;
-  const passed = run.cases.filter((item) => item.passed).length;
+  const passed = run.cases.filter((item) => item.outcome === 'pass').length;
+  const flaky = run.cases.filter((item) => item.outcome === 'flaky').length;
   const clarificationTotal = run.cases.reduce((sum, item) => sum + item.clarificationTurns, 0);
   const durationTotal = run.cases.reduce((sum, item) => sum + item.totalDurationMs, 0);
   const usageKnown = run.cases.filter((item) => item.usage !== null);
@@ -284,6 +356,8 @@ function summarize(run: LoadedRun): RunSummary {
   return {
     cases: total,
     passed,
+    flaky,
+    rounds: run.rounds,
     passRate: total === 0 ? null : passed / total,
     evidenceBindingViolations: run.cases.reduce((sum, item) => sum + item.evidenceBindingViolations, 0),
     formatFailures: run.cases.reduce((sum, item) => sum + item.formatFailures, 0),
@@ -302,6 +376,19 @@ function summarize(run: LoadedRun): RunSummary {
 
 function failureKey(caseId: string, assertionId: string): string {
   return `${caseId}::${assertionId}`;
+}
+
+/** 重试口径判定矩阵：退化要求 B 全败（flaky→fail 视为不稳定固化，计退化）。 */
+export function classifyFlip(a: LoadedCaseOutcome, b: LoadedCaseOutcome): CaseFlip {
+  if (a === 'pass' && b === 'pass') return 'still_passing';
+  if (a === 'pass' && b === 'flaky') return 'destabilized';
+  if (a === 'pass' && b === 'fail') return 'regressed';
+  if (a === 'flaky' && b === 'pass') return 'stabilized';
+  if (a === 'flaky' && b === 'flaky') return 'still_flaky';
+  if (a === 'flaky' && b === 'fail') return 'regressed';
+  if (a === 'fail' && b === 'pass') return 'improved';
+  if (a === 'fail' && b === 'flaky') return 'improved';
+  return 'still_failing';
 }
 
 /**
@@ -324,17 +411,21 @@ export function compareRuns(a: LoadedRun, b: LoadedRun): CompareReport {
   const alignedCaseIds = new Set(a.cases.filter((item) => bByCase.has(item.caseId)).map((item) => item.caseId));
 
   const caseFlips: CaseFlipRecord[] = [];
-  const counts: Record<CaseFlip, number> = { improved: 0, regressed: 0, still_passing: 0, still_failing: 0 };
+  const counts: Record<CaseFlip, number> = {
+    improved: 0,
+    regressed: 0,
+    still_passing: 0,
+    still_failing: 0,
+    destabilized: 0,
+    stabilized: 0,
+    still_flaky: 0,
+  };
   for (const aCase of a.cases) {
     const bCase = bByCase.get(aCase.caseId);
     if (!bCase) continue;
-    const flip: CaseFlip = aCase.passed
-      ? bCase.passed
-        ? 'still_passing'
-        : 'regressed'
-      : bCase.passed
-        ? 'improved'
-        : 'still_failing';
+    // 重试口径判定矩阵（A 行 → B 列）。退化要求 B 为持续失败；
+    // flaky 相关档位为非阻塞提示，显式列出但不计为退化/改善。
+    const flip: CaseFlip = classifyFlip(aCase.outcome, bCase.outcome);
     counts[flip] += 1;
     caseFlips.push({
       caseId: aCase.caseId,
@@ -342,6 +433,10 @@ export function compareRuns(a: LoadedRun, b: LoadedRun): CompareReport {
       flip,
       aPassed: aCase.passed,
       bPassed: bCase.passed,
+      aOutcome: aCase.outcome,
+      bOutcome: bCase.outcome,
+      aRounds: aCase.rounds,
+      bRounds: bCase.rounds,
       aError: aCase.error,
       bError: bCase.error,
     });
@@ -435,6 +530,10 @@ const ASSERTION_DIRECTION_LABELS: Record<AssertionFlipDirection, string> = {
   persistent: '持续失败（A、B 均失败）',
 };
 
+function outcomeLabel(outcome: LoadedCaseOutcome): string {
+  return outcome === 'pass' ? '通过' : outcome === 'flaky' ? '不稳定' : '失败';
+}
+
 export function renderCompareMarkdown(report: CompareReport): string {
   const { a, b, counts } = report;
   const lines: string[] = [];
@@ -446,8 +545,13 @@ export function renderCompareMarkdown(report: CompareReport): string {
   lines.push('');
   lines.push('## 结论概览');
   lines.push('');
-  lines.push(`- 终态通过率：A ${a.passed}/${a.cases}（${percent(a.passed, a.cases)}） → B ${b.passed}/${b.cases}（${percent(b.passed, b.cases)}）`);
-  lines.push(`- 改善 ${counts.improved} / 退化 ${counts.regressed} / 持续通过 ${counts.still_passing} / 持续失败 ${counts.still_failing}`);
+  lines.push(`- 每 case 轮数：A ${a.rounds} / B ${b.rounds}（重试口径；1 = 单轮 1.2a 口径）`);
+  lines.push(`- 终态通过率（全过）：A ${a.passed}/${a.cases}（${percent(a.passed, a.cases)}） → B ${b.passed}/${b.cases}（${percent(b.passed, b.cases)}）`);
+  lines.push(`- 不稳定（flaky，不计入 blocking fail）：A ${a.flaky} → B ${b.flaky}`);
+  lines.push(
+    `- 改善 ${counts.improved} / 退化 ${counts.regressed} / 持续通过 ${counts.still_passing} / 持续失败 ${counts.still_failing}` +
+      ` / 转不稳定 ${counts.destabilized} / 不稳定转通过 ${counts.stabilized} / 持续不稳定 ${counts.still_flaky}`,
+  );
   lines.push('');
   lines.push('## 退化');
   lines.push('');
@@ -457,7 +561,8 @@ export function renderCompareMarkdown(report: CompareReport): string {
   } else {
     for (const item of regressed) {
       const note = item.bError ? `（B 执行失败：${item.bError}）` : '';
-      lines.push(`- ❌ ${item.caseId} ${item.title}：A 通过 → B 失败${note}`);
+      const aNote = item.aOutcome === 'flaky' ? '（A 不稳定，固化为持续失败）' : '';
+      lines.push(`- ❌ ${item.caseId} ${item.title}：A ${outcomeLabel(item.aOutcome)} → B 失败${aNote}${note}`);
     }
   }
   lines.push('');
@@ -467,7 +572,23 @@ export function renderCompareMarkdown(report: CompareReport): string {
   if (improved.length === 0) {
     lines.push('- 无改善。');
   } else {
-    for (const item of improved) lines.push(`- ✅ ${item.caseId} ${item.title}：A 失败 → B 通过`);
+    for (const item of improved) {
+      const bNote = item.bOutcome === 'flaky' ? '（B 仍不稳定，需继续关注）' : '';
+      lines.push(`- ✅ ${item.caseId} ${item.title}：A 失败 → B ${outcomeLabel(item.bOutcome)}${bNote}`);
+    }
+  }
+  lines.push('');
+  lines.push('## 不稳定（flaky，非阻塞提示）');
+  lines.push('');
+  const unstable = report.caseFlips.filter((item) =>
+    item.flip === 'destabilized' || item.flip === 'stabilized' || item.flip === 'still_flaky',
+  );
+  if (unstable.length === 0) {
+    lines.push('- 无不稳定变化。');
+  } else {
+    for (const item of unstable) {
+      lines.push(`- ⚠️ ${item.caseId} ${item.title}：${CASE_FLIP_LABELS[item.flip]}（A ${outcomeLabel(item.aOutcome)} → B ${outcomeLabel(item.bOutcome)}）`);
+    }
   }
   lines.push('');
   lines.push('## 持平');
@@ -495,7 +616,9 @@ export function renderCompareMarkdown(report: CompareReport): string {
   lines.push('');
   lines.push('| 指标 | A | B |');
   lines.push('| --- | --- | --- |');
-  lines.push(`| 终态通过率 | ${a.passed}/${a.cases}（${percent(a.passed, a.cases)}） | ${b.passed}/${b.cases}（${percent(b.passed, b.cases)}） |`);
+  lines.push(`| 终态通过率（全过） | ${a.passed}/${a.cases}（${percent(a.passed, a.cases)}） | ${b.passed}/${b.cases}（${percent(b.passed, b.cases)}） |`);
+  lines.push(`| 不稳定 flaky | ${a.flaky} | ${b.flaky} |`);
+  lines.push(`| 每 case 轮数 | ${a.rounds} | ${b.rounds} |`);
   lines.push(`| 证据校验失败计数 | ${a.evidenceBindingViolations} | ${b.evidenceBindingViolations} |`);
   lines.push(`| 格式失败计数 | ${a.formatFailures} | ${b.formatFailures} |`);
   lines.push(`| 平均追问轮数 | ${round1(a.clarificationTurnsAvg)}（共 ${a.clarificationTurnsTotal}） | ${round1(b.clarificationTurnsAvg)}（共 ${b.clarificationTurnsTotal}） |`);
