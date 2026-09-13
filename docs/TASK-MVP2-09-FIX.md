@@ -88,25 +88,46 @@ T1「这跟星川基地当前的故障有关系吗？」期望 incident_query �
 
 ## 4. live 验证（DEEPSEEK_API_KEY）
 
-密钥状态：**本执行环境未注入 DEEPSEEK_API_KEY**（env、~/.zshrc、~/.codex、
-~/.openclaw/openclaw.json、项目 .env 均无）。按任务口径「密钥不可用则如实记录」。
+密钥状态：**已具备**——`DEEPSEEK_API_KEY` 取自项目 `.dev.vars`（开发环境既有密钥，非 mock）。
 
-计划命令（密钥到位后执行，6 例 × 3 轮，控制规模）：
+实际执行（2026-09-13，独立测试子代理，分支 task/mvp2-09-v1-regression-fix @ ba43989）：
 
 ```
 DEEPSEEK_API_KEY=... node --import tsx scripts/regression/run.ts \
   --suite /tmp/mvp2-09-subset.json --mode live --rounds 3 \
-  --out docs/regression/mvp2-09-v1-regression-fix
+  --out docs/regression/mvp2-09-live-20260913
 ```
 
-子集（从 evals/regression-v2.json 原样抽取，未改断言）：FAIL-D1-02、M102-CORR-01-P1
-（目标 2 例）+ M20-SOP-01、M21-HANDOFF-01、M102-WO-01、M102-BOUND-01（对照 4 例）。
+子集（6 例断言原样未改）：FAIL-D1-02、M102-CORR-01-P1（目标 2 例）+ M20-SOP-01、
+M21-HANDOFF-01、M102-WO-01、M102-BOUND-01（对照 4 例）。
 
-预估成本：按 08 补证实测 ~0.11 CNY/case-round，18 case-rounds ≈ 2 CNY。
+跑前余额：24.17 CNY（GET /user/balance）。实测耗时 866 s。
+实际成本：usage 合计 输入 655,638 / 输出 26,323 / 总 681,961 tokens（6/6 case 全量取到）；
+按 deepseek-chat 官方单价（输入 2 CNY/M、输出 8 CNY/M）估算 ≈ 1.52 CNY，
+**跑后余额 21.89 CNY，实际扣费 2.28 CNY**（与估算同量级，差额可能含缓存未命中时段单价）。
 
 ### 逐轮结果
 
-（待执行后填写）
+| case | 角色 | r1 | r2 | r3 | 判定 |
+| --- | --- | --- | --- | --- | --- |
+| FAIL-D1-02 | 目标 | ✓ | ✓ | ✓ | **3/3，修复成立** |
+| M102-CORR-01-P1 | 目标 | ✗ | ✗ | ✓ | **1/3，未达 2/3 阈值，按口径判修复不成立**（较基线 0/3 全败改善为 flaky） |
+| M20-SOP-01 | 对照 | ✓ | ✓ | ✓ | 3/3，无退化 |
+| M21-HANDOFF-01 | 对照 | ✓ | ✓ | ✓ | 3/3，无退化 |
+| M102-WO-01 | 对照 | ✓ | ✓ | ✓ | 3/3，无退化 |
+| M102-BOUND-01 | 对照 | ✓ | ✓ | ✓ | 3/3，无退化 |
+
+M102-CORR-01-P1 失败轮（r1/r2）失败明细一致：`evidence_source_present` 缺
+work_order_query 证据、`final_action_in` 实际 ASK_USER、`terminal_status_in` 实际
+waiting_user——T1 实质追问仍以反问作答、T0 工单证据未被 T1 携带。
+汇总：passed=5 / failed=0 / flaky=1（跑批聚合口径）；blocking 失败 0 条、
+执行失败 0 个、证据绑定校验全过、格式失败 0/14。
+
+**结论：对照 4 例全部 3/3 通过，无一从通过退化为全败，05 修复无回归；
+FAIL-D1-02 修复成立；M102-CORR-01-P1 仅 1/3 轮通过，未达「≥2/3 轮通过」的修复成立
+阈值，该例修复本次未获证实（live 非确定性漂移仍在，见第 5 节）。**
+
+产物：`docs/regression/mvp2-09-live-20260913/`（result.jsonl + report.md）。
 
 ## 5. 残留风险
 
