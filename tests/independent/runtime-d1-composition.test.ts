@@ -776,7 +776,12 @@ void test('CLOSED and HANDOFF are successful agent terminal outcomes with durabl
     );
     assert.equal(closedResponse.status, 'closed');
     assert.equal(closedResponse.final_status, 'CLOSED');
-    assert.equal(closedResponse.final_reply, null);
+    // MVP2.0 路由修复：END_CONVERSATION 终态也必须给用户非空诚实回复，
+    // 不再返回 null（空回复）。
+    assert.ok(
+      typeof closedResponse.final_reply === 'string' && closedResponse.final_reply.length > 0,
+      'closed terminal must carry a non-empty honest closing reply',
+    );
     assert.equal(
       closed.provider.invocations.some(
         (item) => item.task === 'TOOL_SELECTION',
@@ -796,7 +801,9 @@ void test('CLOSED and HANDOFF are successful agent terminal outcomes with durabl
     assert.equal(closedRun.lifecycleStatus, 'SUCCEEDED');
     assert.equal(closedRun.agentTerminalStatus, 'closed');
     assert.equal(closedThread.thread.status, 'CLOSED');
-    assert.equal(closedThread.thread.turnCount, 1);
+    // MVP2.0 路由修复：END_CONVERSATION 现在产生非空收尾回复，该回复作为
+    // ASSISTANT 轮次持久化（userTurnSequence 1 + assistant 1 = 2）。
+    assert.equal(closedThread.thread.turnCount, 2);
     assert.equal(closedThread.checkpoint?.latestRunId, 'run-closed');
 
     const handoff = runtimeFor(db, privilegedHandoffResponses());

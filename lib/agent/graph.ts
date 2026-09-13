@@ -387,7 +387,12 @@ function markNodeFailure(
 function actionRoute(state: GraphState): string {
   const action = canonical(state.agent).decision.action;
   if (!action) return 'generate_handoff';
-  if (action === 'SOP_GUIDE') return 'sop_decide';
+  // MVP2.0 路由修复：NOT_SOP 判定在同一次运行内粘滞。排查决策节点已确认
+  // 本轮无匹配 SOP（sopNoMatch）后，模型再次选择 SOP_GUIDE 属于重复尝试
+  // 同一匹配，不再回到 sop_decide 空转；交给澄清节点向用户诚实说明并
+  // 询问下一步，而不是循环到运行上限。真实模型决策不变：首次 SOP_GUIDE
+  // 仍正常进入排查决策节点。
+  if (action === 'SOP_GUIDE') return state.sopNoMatch ? 'generate_clarification' : 'sop_decide';
   if (action === 'SEARCH') return state.agent.loop.toolCallCount >= state.agent.loop.maxToolCalls ? 'runtime_limit' : 'select_tool';
   if (action === 'ASK_USER') return 'generate_clarification';
   if (action === 'REPLY') return 'generate_response';
@@ -797,10 +802,17 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
       const agent = setBlocked(state.agent, 'RUNTIME_LIMIT_REACHED');
       return { agent, trace: traceHarness(state.trace, 'runtime_limit', 'ACTION_DECISION', 'blocked', 'RUNTIME_LIMIT_REACHED') };
     }))
-    .addNode('close_conversation', withProgress('close_conversation', async (state: GraphState): Promise<GraphUpdate> => ({
-      agent: { ...withTask(state.agent, 'CLOSED'), response: { message: null, isFinal: true } },
-      trace: traceHarness(state.trace, 'close_conversation', 'ACTION_DECISION', 'completed', 'conversation closed'),
-    })))
+    .addNode('close_conversation', withProgress('close_conversation', async (state: GraphState): Promise<GraphUpdate> => {
+      // 终态诚实性：END_CONVERSATION 也必须给用户一条非空的收尾说明；
+      // 这是运行框架的会话结束提示，不冒充实时的证据型模型回复。
+      const closing = /[\u3400-\u9fff]/u.test(state.agent.conversation.currentQuery)
+        ? '好的，本次会话到此结束。排查与查询记录都已保留在本会话中，如需继续，随时输入新的问题即可。'
+        : 'Understood — this conversation is closed. Records are kept in this thread; start a new message anytime to continue.';
+      return {
+        agent: { ...withTask(state.agent, 'CLOSED'), response: { message: closing, isFinal: true }, conversation: { ...state.agent.conversation, lastAssistantMessage: closing } },
+        trace: traceHarness(state.trace, 'close_conversation', 'ACTION_DECISION', 'completed', 'conversation closed'),
+      };
+    }))
     .addEdge(START, 'understand_request')
     .addConditionalEdges('understand_request', understandingRoute, {
       sop_decide: 'sop_decide',

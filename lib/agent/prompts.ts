@@ -141,6 +141,10 @@ export function decisionMessages(
   /** MVP2.0: 本轮已确认无匹配 SOP 时的诚实提示，避免 SOP_GUIDE 空转。 */
   sopHint?: string | null,
 ): ModelMessage[] {
+  // MVP2.0 路由修复：ACTION_DECISION 必须看得见 SOP 目录与排查会话状态，
+  // 否则 live 模型无从判断 SOP_GUIDE / TRANSFER_HUMAN 的适用时机。
+  const session = state.troubleshooting;
+  const sessionDoc = session ? resolveSopDocument(session.sopDocumentId, session.sopVersion) : null;
   return [
     { role: 'system', content: baseSystem(state, 'next action decision', 'ACTION_DECISION', prompts) },
     {
@@ -148,6 +152,24 @@ export function decisionMessages(
       content: json({
         current_query: state.conversation.currentQuery,
         ...(sopHint ? { sop_hint: sopHint } : {}),
+        sop_routing: {
+          active_session: session
+            ? {
+                sop_document_id: session.sopDocumentId,
+                locked_version: session.sopVersion,
+                sop_title: sessionDoc?.title ?? null,
+                status: session.status,
+                exit_reason: session.exitReason ?? null,
+                steps_executed: session.steps.length,
+              }
+            : null,
+          available_sop_documents: SOP_DOCUMENTS.filter((doc) => doc.status === 'ACTIVE').map((doc) => ({
+            sop_document_id: doc.documentId,
+            version: doc.version,
+            title: doc.title,
+            problem_description: doc.problemDescription,
+          })),
+        },
         understanding: state.understanding,
         task: state.task,
         facts: state.facts,
@@ -184,6 +206,9 @@ export function decisionMessages(
           'A complete searchable concept with primary_intent OTHER should use SEARCH with knowledge_search and then reply with not_found when no knowledge matches; OTHER alone is not a reason to ask the user.',
           'For an ordinary correlation or cross-source request that is safe to query and has the relevant registered tools available, evidence from only one source is incomplete; keep SEARCH and select each still-missing relevant source before REPLY. If the request is high-risk, asks for a write, authorization, or approval, exceeds current tool capability, or a needed tool is unavailable, TRANSFER_HUMAN immediately instead of querying merely to complete source coverage.',
           'For a combined permission-status and application-procedure request with a concrete user/system, permission_query must be completed before knowledge_search; do not treat a procedure document as current permission evidence.',
+          'SOP_GUIDE: choose only when the user has an ongoing operations problem whose symptoms match one of sop_routing.available_sop_documents (a guided step-by-step troubleshooting flow where the user executes checks and reports observations), no troubleshooting session is active, and no sop_hint is present. Prefer SOP_GUIDE over SEARCH or REPLY for such a matched scenario; a plain status lookup or how-to question is not SOP_GUIDE. A request to act on a stuck, stalled, failed, or unattended operations object (跟进、解决、为什么不动) is a SOP_GUIDE scenario when the catalog has a matching problem_description: one optional read-only status lookup may precede it, but the next action after that evidence must be SOP_GUIDE, never REPLY or END_CONVERSATION ending the follow-up. When sop_hint states this round has no matching SOP, do not choose SOP_GUIDE again.',
+          'Handoff intent maps to TRANSFER_HUMAN: when the user asks to hand the case to a human, transfer it, or generate handoff material (for example 「生成交接单」/「交接单」/「交接材料」/「转给同事处理」), choose TRANSFER_HUMAN — this is especially true when sop_routing.active_session shows a finished session (EXITED_UNRESOLVED, RESOLVED, or ABORTED), because the structured handoff document is compiled from that session record. A handoff request is never SOP_GUIDE, SEARCH, REPLY, or END_CONVERSATION.',
+          'Runtime anomaly evidence: when the user describes a runtime error or abnormal behavior within a concrete time window and log_query is among available_read_only_tools, SEARCH with log_query (bounded window with explicit timezone) is the right evidence source; when static records and runtime symptoms conflict, check log_query before concluding. No matching logs never proves normality. A rejected log_query time span is a parameter correction, never a reason to TRANSFER_HUMAN: narrow the window within the limit and retry, or ASK_USER for the exact time range. When the user already supplied a concrete time window for log evidence, do not ASK_USER for the range before the first log_query: run log_query and let the tool boundary correct an over-wide span.',
           'Do not return nested objects or any fields named decision, search_request, loop_control, round, reason, or required_parameters.',
         ],
       }),
@@ -454,13 +479,16 @@ export function sopDecisionMessages(state: OpsAgentState, prompts?: Partial<Conf
           'START: 新问题匹配某个 SOP 时选择，sop_document_id 必须是 available_sop_documents 中的 document_id，且当前没有进行中的排查会话。',
           'RECORD_OBSERVATION: 用户反馈了当前步骤的执行结果时选择；observation_outcome 必须是当前步骤执行后的真实结果，' +
             `取值为 ${enumRule(SOP_STEP_OUTCOMES)}；EFFECTIVE=步骤目标达成，INEFFECTIVE=未达成，UNCLEAR=反馈不清楚，UNABLE=用户无法执行。`,
-          '命中分支时 branch_condition 必须逐字复制 current_step.declared_branch_conditions 中的一项；没有命中分支时置 null，表示走默认下一步。',
+                    '用户明确反馈某一步已经执行完成（如「这一步已完成」「做完了」「按指引操作过了」）时，选择 RECORD_OBSERVATION 且 observation_outcome=EFFECTIVE：步骤目标视为达成，不需要用户复述执行细节；仅当用户同时说明执行后问题仍存在时才是 INEFFECTIVE，反馈含糊无法判断时选 UNCLEAR 并说明缺什么；不要因为细节缺失就回退 PRESENT_STEP 重新展示同一步。',
+'命中分支时 branch_condition 必须逐字复制 current_step.declared_branch_conditions 中的一项；没有命中分支时置 null，表示走默认下一步。',
           'PRESENT_STEP: 需要重新展示当前步骤（刷新恢复、重复提交、反馈与前一步相关）时选择。',
           'CONFIRM_RESOLVED: 用户明确确认问题已解决时选择；不得由你代为确认。',
           'PAUSE / RESUME: 用户要求暂停 / 继续排查时选择。',
           'EXIT_UNRESOLVED: 用户表示无法继续、或反复无效，把 unknowns 补全后选择；表示无法操作且已达上限时系统会自动退出。',
+          '「搞不定」「先这样吧」「到此为止」这类表述属于用户无法继续，选择 EXIT_UNRESOLVED（补全 unknowns），不是 PAUSE；PAUSE 只用于用户明确要求暂停、稍后再继续排查。',
           'ABORT: 用户切换到无关新问题时选择；当前排查会被安全中止并保留记录。',
           'NOT_SOP: 用户请求不属于任何 SOP 场景，或会话已结束时选择；随后走常规查询流程。',
+          '用户要求转人工、把问题交给他人处理或生成交接材料（如「转给值班同事」「生成交接单」）时：选择 EXIT_UNRESOLVED 并补全 unknowns——这是用户主动转出，全部排查记录保留，随后常规动作决策会生成结构化交接材料；不要选 PRESENT_STEP/RESUME 继续当前步骤，也不要选 NOT_SOP。',
           'QUERY_LOGS: 当前步骤需要通过日志证据核查、且系统标识与时间范围已经确认时选择；系统会执行一次受限只读日志检索并把结果作为证据带回给你，随后你需要再次决策。QUERY_LOGS 不记录观察、不推进步骤；系统或时间范围未确认时先按当前步骤向用户确认，不要选择 QUERY_LOGS。日志无匹配不代表没有异常；日志与异常时间/对象一致只能说明相关，不能在 guidance 中断言根因。',
           'unknowns 只记录仍未确认的信息项，不得超过 20 条，每条不超过 500 字。',
           'guidance 是给呈现层的一句中文提示，说明你对本次决策的理由或对用户下一步的简短建议；不得包含证据编号、工具参数或 JSON。',

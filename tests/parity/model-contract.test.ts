@@ -41,6 +41,16 @@ const IDENTITY = {
 type PromptPayload = {
   output_shape: Record<string, string>;
   schema_rules: string[];
+  /** MVP2.0 路由修复：ACTION_DECISION 携带 SOP 目录与排查会话状态。 */
+  sop_routing?: {
+    active_session: unknown;
+    available_sop_documents: Array<{
+      sop_document_id: string;
+      version: string;
+      title: string;
+      problem_description: string;
+    }>;
+  };
 };
 
 function promptState(): OpsAgentState {
@@ -120,6 +130,19 @@ void test('each model prompt carries explicit enum rules separate from output sh
 
   const decision = promptPayload(decisionMessages(state, registry));
   assert.ok(hasSchemaRule(decision, AGENT_ACTIONS.join(' | ')));
+  // MVP2.0 路由修复：ACTION_DECISION 输入必须携带 SOP 目录与排查会话
+  // 状态，schema_rules 必须解释 SOP_GUIDE / 交接转人工 / 日志证据的
+  // 选择时机，否则 live 模型在排查/交接路由上不可靠。
+  assert.ok(decision.sop_routing, 'decision payload carries sop_routing');
+  assert.equal(decision.sop_routing.active_session, null);
+  const catalog = decision.sop_routing.available_sop_documents;
+  assert.ok(Array.isArray(catalog) && catalog.length >= 3, 'active SOP catalog is exposed');
+  for (const doc of catalog) {
+    assert.ok(doc.sop_document_id && doc.title && doc.problem_description);
+  }
+  assert.ok(hasSchemaRule(decision, 'SOP_GUIDE'));
+  assert.ok(hasSchemaRule(decision, 'TRANSFER_HUMAN'));
+  assert.ok(hasSchemaRule(decision, 'log_query'));
 
   const toolSelection = promptPayload(toolSelectionMessages(state, registry));
   assert.ok(hasSchemaRule(toolSelection, registry.names().join(' | ')));
