@@ -464,7 +464,13 @@ export function abortSopSession(
   return { ...touch(current, now), status: 'ABORTED', exitReason: reason };
 }
 
-export type SopRoute = 'present' | 'resolved' | 'unresolved' | 'fallback';
+export type SopRoute =
+  | 'present'
+  | 'resolved'
+  | 'unresolved'
+  | 'fallback'
+  // MVP2.2: 需要先执行一次受限日志检索再回到排查决策（不推进会话）。
+  | 'tool';
 
 export interface SopDecisionApplication {
   session: TroubleshootingState | null;
@@ -544,6 +550,24 @@ export function applySopDecision(input: {
         return { session: result.session, route: 'unresolved', warning: null, duplicate: result.duplicate };
       }
       return { session: result.session, route: 'present', warning: null, duplicate: result.duplicate };
+    }
+    case 'QUERY_LOGS': {
+      // MVP2.2 受限日志检索：不记录观察、不推进步骤，只校验会话处于可
+      // 排查状态并交由图执行一次受限 log_query；结果回到 sop_decide。
+      const current = requireSession(session);
+      requireNonTerminal(current);
+      if (current.status === 'PAUSED') {
+        throw new SopStateError(
+          'SOP_ILLEGAL_TRANSITION',
+          'cannot query logs while the session is paused',
+        );
+      }
+      return {
+        session: current,
+        route: 'tool',
+        warning: null,
+        duplicate: false,
+      };
     }
     case 'PRESENT_STEP': {
       const current = requireSession(session);

@@ -1220,7 +1220,9 @@ void test('same-thread competing runtime requests yield one success, one conflic
   });
 });
 
-void test('golden fixture remains the unchanged v0.3 source and C09 stays the documented log gap', async () => {
+void test('golden fixture remains the unchanged v0.3 source; MVP2.2 registers log_query', async () => {
+  // C09 的 known_gap 是 v0.3 基线的历史记录，冻结不动；MVP2.2 起注册表
+  // 新增只读受限日志检索 log_query（TASK-MVP2-03）。
   const fixture = JSON.parse(
     await readFile('evals/golden-v0.3.json', 'utf8'),
   ) as JsonRecord;
@@ -1237,6 +1239,7 @@ void test('golden fixture remains the unchanged v0.3 source and C09 stays the do
     'permission_query',
     'incident_query',
     'knowledge_search',
+    'log_query',
   ]);
 });
 

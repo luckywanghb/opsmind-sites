@@ -22,7 +22,7 @@ function outputOf(
   return result.output as unknown as JsonRecord;
 }
 
-void test('the default registry exposes the four read-only MVP capabilities', () => {
+void test('the default registry exposes the five read-only MVP capabilities', () => {
   const tools = registry();
 
   assert.deepEqual(tools.names(), [
@@ -30,6 +30,7 @@ void test('the default registry exposes the four read-only MVP capabilities', ()
     'permission_query',
     'incident_query',
     'knowledge_search',
+    'log_query',
   ]);
   assert.ok(
     tools

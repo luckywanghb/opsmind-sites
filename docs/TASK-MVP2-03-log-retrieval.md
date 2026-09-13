@@ -1,6 +1,6 @@
 # TASK-MVP2-03 — MVP2.2 受限日志检索（开发任务卡）
 
-Status: 待开发（MVP2.1 集成后启动）。Owner: 开发子代理（kimi-for-coding, high）。依赖: TASK-MVP2-01、02 已集成。上游约束: TASK-MVP2-000-overview.md。
+Status: 已交付（2026-09-13），见 docs/TASK-MVP2-03-DELIVERY.md。Owner: 开发子代理（kimi-for-coding, high）。依赖: TASK-MVP2-01、02 已集成。上游约束: TASK-MVP2-000-overview.md。
 
 ## 版本目标
 

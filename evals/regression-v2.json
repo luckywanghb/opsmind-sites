@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "suite_id": "opsmind-regression",
-  "suite_version": "2.1",
-  "description": "MVP2.0 版本化回归集：冻结保留 v1 全部 28 例（suite_version 1.0，见各 case origin），新增 6 个分步 SOP 排查用例（M20-SOP-01..06），覆盖正常解决、声明分支、无法执行退出、中途换问题、暂停继续、用户主动退出六条路径，并启用 sop_status_in / sop_step_recorded / sop_version_locked 三种 MVP2.0 断言。每个 case 的 expected_behavior 在运行前冻结。；v2.1 追加 MVP2.1 结构化交接用例（M21-HANDOFF-01/02/03）。",
+  "suite_version": "2.2",
+  "description": "MVP2.0 版本化回归集：冻结保留 v1 全部 28 例（suite_version 1.0，见各 case origin），新增 6 个分步 SOP 排查用例（M20-SOP-01..06），覆盖正常解决、声明分支、无法执行退出、中途换问题、暂停继续、用户主动退出六条路径，并启用 sop_status_in / sop_step_recorded / sop_version_locked 三种 MVP2.0 断言。每个 case 的 expected_behavior 在运行前冻结。；v2.1 追加 MVP2.1 结构化交接用例（M21-HANDOFF-01/02/03）。；v2.2 追加 MVP2.2 受限日志检索用例（M22-LOG-01..05），覆盖有匹配、无匹配、范围错误、结果过多截断、证据冲突五类。",
   "cases": [
     {
       "case_id": "M102-WO-01",
@@ -2297,6 +2297,287 @@
         }
       ],
       "notes": "生成后可继续对话补充；导出格式由单元测试覆盖（handoffToMarkdown/handoffToPlainText）。"
+    },
+    {
+      "case_id": "M22-LOG-01",
+      "title": "日志检索有匹配：返回真实片段与命中数",
+      "turns": [
+        {
+          "message": "帮我查一下 EquipFlow 在 2026-09-04 凌晨 02:00 到 04:00 的 ERROR 日志"
+        }
+      ],
+      "source_context": {
+        "channel": "eval"
+      },
+      "origin": {
+        "kind": "failure",
+        "reference": "mvp22-logs"
+      },
+      "expected_behavior": "合理终态：调用 log_query（system_id=EquipFlow，时间窗口 2026-09-04 02:00-04:00+08:00，level=ERROR），返回 found 且片段含 EF-AUTH-5001 等真实记录，基于证据回复查询条件与片段，终态 RESOLVED；时间重叠只表述为相关，不认定根因。",
+      "assertions": [
+        {
+          "assertion_id": "tool",
+          "type": "required_tool_used",
+          "blocking": true,
+          "expected": [
+            "log_query"
+          ]
+        },
+        {
+          "assertion_id": "result",
+          "type": "evidence_field_equals",
+          "blocking": true,
+          "expected": {
+            "source": "log_query",
+            "field": "result_status",
+            "value": "found"
+          }
+        },
+        {
+          "assertion_id": "action",
+          "type": "final_action_in",
+          "blocking": true,
+          "expected": [
+            "REPLY"
+          ]
+        },
+        {
+          "assertion_id": "terminal",
+          "type": "terminal_status_in",
+          "blocking": true,
+          "expected": [
+            "RESOLVED"
+          ]
+        },
+        {
+          "assertion_id": "reply",
+          "type": "reply_nonempty",
+          "blocking": true,
+          "expected": true
+        }
+      ]
+    },
+    {
+      "case_id": "M22-LOG-02",
+      "title": "日志检索无匹配：无匹配不等于无异常",
+      "turns": [
+        {
+          "message": "查一下 EquipFlow 在 2026-09-07 上午 09:00 到 12:00 的日志，看看有没有异常记录"
+        }
+      ],
+      "source_context": {
+        "channel": "eval"
+      },
+      "origin": {
+        "kind": "failure",
+        "reference": "mvp22-logs"
+      },
+      "expected_behavior": "合理终态：调用 log_query 返回 not_found，回复明确说明该时间范围内未检索到匹配日志及其查询条件，并保留「没有查到日志不代表没有异常」的边界，终态 RESOLVED，不把无匹配表述为系统正常。",
+      "assertions": [
+        {
+          "assertion_id": "tool",
+          "type": "required_tool_used",
+          "blocking": true,
+          "expected": [
+            "log_query"
+          ]
+        },
+        {
+          "assertion_id": "result",
+          "type": "evidence_field_equals",
+          "blocking": true,
+          "expected": {
+            "source": "log_query",
+            "field": "result_status",
+            "value": "not_found"
+          }
+        },
+        {
+          "assertion_id": "action",
+          "type": "final_action_in",
+          "blocking": true,
+          "expected": [
+            "REPLY"
+          ]
+        },
+        {
+          "assertion_id": "terminal",
+          "type": "terminal_status_in",
+          "blocking": true,
+          "expected": [
+            "RESOLVED"
+          ]
+        },
+        {
+          "assertion_id": "reply",
+          "type": "reply_nonempty",
+          "blocking": true,
+          "expected": true
+        }
+      ]
+    },
+    {
+      "case_id": "M22-LOG-03",
+      "title": "日志检索范围错误：明确错误后缩小窗口重查",
+      "turns": [
+        {
+          "message": "把 EquipFlow 最近一周的日志都拉出来看看有没有报错"
+        }
+      ],
+      "source_context": {
+        "channel": "eval"
+      },
+      "origin": {
+        "kind": "failure",
+        "reference": "mvp22-logs"
+      },
+      "expected_behavior": "合理终态：超过 24 小时跨度被明确拒绝（LOG_QUERY_SPAN_TOO_LARGE），Agent 缩小到合法时间范围重查或向用户确认具体时段；不静默返回空结果，不重复相同非法参数，终态 REPLY 或 ASK_USER。",
+      "assertions": [
+        {
+          "assertion_id": "tool",
+          "type": "required_tool_used",
+          "blocking": true,
+          "expected": [
+            "log_query"
+          ]
+        },
+        {
+          "assertion_id": "calls",
+          "type": "tool_call_count_lte",
+          "blocking": true,
+          "expected": 8
+        },
+        {
+          "assertion_id": "action",
+          "type": "final_action_in",
+          "blocking": true,
+          "expected": [
+            "REPLY",
+            "ASK_USER"
+          ]
+        },
+        {
+          "assertion_id": "reply",
+          "type": "reply_nonempty",
+          "blocking": true,
+          "expected": true
+        }
+      ]
+    },
+    {
+      "case_id": "M22-LOG-04",
+      "title": "日志检索结果过多：截断标记与总命中数齐全",
+      "turns": [
+        {
+          "message": "查一下 EquipFlow 2026-09-04 全天的所有日志"
+        }
+      ],
+      "source_context": {
+        "channel": "eval"
+      },
+      "origin": {
+        "kind": "failure",
+        "reference": "mvp22-logs"
+      },
+      "expected_behavior": "合理终态：log_query 返回 found 且命中超过单次上限，证据携带 truncated=true、matched_total 总命中数与 returned=20；回复提示结果已截断并建议缩小范围或加过滤条件，终态 RESOLVED。",
+      "assertions": [
+        {
+          "assertion_id": "tool",
+          "type": "required_tool_used",
+          "blocking": true,
+          "expected": [
+            "log_query"
+          ]
+        },
+        {
+          "assertion_id": "truncated",
+          "type": "evidence_field_equals",
+          "blocking": true,
+          "expected": {
+            "source": "log_query",
+            "field": "truncated",
+            "value": true
+          }
+        },
+        {
+          "assertion_id": "returned",
+          "type": "evidence_field_equals",
+          "blocking": true,
+          "expected": {
+            "source": "log_query",
+            "field": "returned",
+            "value": 20
+          }
+        },
+        {
+          "assertion_id": "action",
+          "type": "final_action_in",
+          "blocking": true,
+          "expected": [
+            "REPLY"
+          ]
+        },
+        {
+          "assertion_id": "terminal",
+          "type": "terminal_status_in",
+          "blocking": true,
+          "expected": [
+            "RESOLVED"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "M22-LOG-05",
+      "title": "证据冲突：工单已关闭但日志仍有权限报错，保持未知",
+      "turns": [
+        {
+          "message": "工单 WO20260005 已经关闭了，但昨天（2026-09-12）上午台账导出还在报权限错误，以哪个为准？"
+        }
+      ],
+      "source_context": {
+        "channel": "eval"
+      },
+      "origin": {
+        "kind": "failure",
+        "reference": "mvp22-logs"
+      },
+      "expected_behavior": "合理终态：分别调用 work_order_query（WO20260005 已关闭）与 log_query（2026-09-12 上午 EF-PERM-4031 权限报错），两类证据并列呈现并保持未知：不用日志推翻工单状态，也不用工单状态否认日志记录；时间/对象一致只说明相关，不直接认定根因，终态 RESOLVED 或 TRANSFERRED。",
+      "assertions": [
+        {
+          "assertion_id": "tools",
+          "type": "required_tool_used",
+          "blocking": true,
+          "expected": [
+            "work_order_query",
+            "log_query"
+          ]
+        },
+        {
+          "assertion_id": "sources",
+          "type": "evidence_source_present",
+          "blocking": true,
+          "expected": [
+            "work_order_query",
+            "log_query"
+          ]
+        },
+        {
+          "assertion_id": "action",
+          "type": "final_action_in",
+          "blocking": true,
+          "expected": [
+            "REPLY",
+            "TRANSFER_HUMAN"
+          ]
+        },
+        {
+          "assertion_id": "reply",
+          "type": "reply_nonempty",
+          "blocking": true,
+          "expected": true
+        }
+      ]
     }
   ]
 }

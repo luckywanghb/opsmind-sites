@@ -78,5 +78,6 @@ void test('catalog lookup returns immutable acceptance metadata for UI and evalu
     'permission_query',
     'incident_query',
     'knowledge_search',
+    'log_query',
   ]);
 });

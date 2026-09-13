@@ -275,6 +275,9 @@ export const SOP_DECISIONS = [
   'EXIT_UNRESOLVED',
   'ABORT',
   'NOT_SOP',
+  // MVP2.2: 当前步骤需要日志证据时由模型选择；代码负责校验会话状态、
+  // 预算并驱动一次受限 log_query，结果作为证据带回排查决策。
+  'QUERY_LOGS',
 ] as const;
 export type SopDecision = (typeof SOP_DECISIONS)[number];
 

@@ -208,6 +208,7 @@ const SOURCE_TITLES: Record<string, string> = {
   permission_query: '权限查询',
   incident_query: '事件查询',
   knowledge_search: '知识检索',
+  log_query: '日志检索',
 };
 
 const RESULT_STATUS_LABELS: Record<string, string> = {
@@ -243,6 +244,7 @@ const ENUM_LABELS: Record<string, Record<string, Record<string, string>>> = {
     incident_status: INCIDENT_STATUS_LABELS,
   },
   knowledge_search: { result_status: RESULT_STATUS_LABELS },
+  log_query: { result_status: RESULT_STATUS_LABELS },
 };
 
 function ownValue<T>(table: Record<string, T>, key: string): T | undefined {

@@ -36,6 +36,7 @@ void test('describe exposes each registered tool request contract separately fro
       'permission_query',
       'incident_query',
       'knowledge_search',
+      'log_query',
     ],
   );
 
@@ -55,6 +56,17 @@ void test('describe exposes each registered tool request contract separately fro
     knowledge_search: {
       properties: { query: 512, system_id: 128 },
       required: ['query'],
+    },
+    log_query: {
+      properties: {
+        system_id: 256,
+        start: 64,
+        end: 64,
+        level: 16,
+        error_code: 64,
+        keyword: 128,
+      },
+      required: ['system_id', 'start', 'end'],
     },
   } as const;
 
@@ -91,6 +103,12 @@ void test('describe exposes each registered tool request contract separately fro
     { required: ['site_id'] },
     { required: ['scope'] },
   ]);
+
+  const logQuery = byName.get('log_query')!;
+  const logSchema = schemaOf(logQuery);
+  assert.deepEqual(logSchema.required, ['system_id', 'start', 'end']);
+  assert.match(String(logSchema.description), /24 小时/);
+  assert.match(String(logSchema.description), /时区/);
 
   const knowledge = byName.get('knowledge_search')!;
   const knowledgeSchema = schemaOf(knowledge);
@@ -133,6 +151,27 @@ void test('advertised input contract keeps strict validator behavior', () => {
   assert.throws(
     () => tools.validateCall('incident_query', {}),
     /needs a system, site, site_id, or scope/,
+  );
+  assert.doesNotThrow(() =>
+    tools.validateCall('log_query', {
+      system_id: 'EquipFlow',
+      start: '2026-09-04T00:00:00+08:00',
+      end: '2026-09-04T04:00:00+08:00',
+    }),
+  );
+  assert.throws(
+    () =>
+      tools.validateCall('log_query', {
+        system_id: 'EquipFlow',
+        start: '2026-09-04T00:00:00+08:00',
+        end: '2026-09-04T04:00:00+08:00',
+        host: 'eqf-app-01',
+      }),
+    /unknown field/,
+  );
+  assert.throws(
+    () => tools.validateCall('log_query', { system_id: 'EquipFlow' }),
+    /start must be a non-blank string/,
   );
 });
 

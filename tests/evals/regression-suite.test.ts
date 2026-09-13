@@ -190,7 +190,7 @@ void test('loader rejects structurally invalid suites with readable issues', () 
 void test('regression-v2 keeps every frozen v1 case and adds MVP2.0 sop cases', () => {
   const v1 = loadRegressionSuite(loadSuiteData());
   const v2 = loadRegressionSuite(loadSuiteV2Data());
-  assert.equal(v2.suite_version, '2.1');
+  assert.equal(v2.suite_version, '2.2');
   const v1Ids = new Set(v1.cases.map((item) => item.case_id));
   const v2Ids = new Set(v2.cases.map((item) => item.case_id));
   for (const id of v1Ids) {
@@ -213,6 +213,20 @@ void test('regression-v2 keeps every frozen v1 case and adds MVP2.0 sop cases', 
     assert.ok(
       item.assertions.some((entry) => entry.type.startsWith('handoff_')),
       `${item.case_id} must assert on the structured handoff document`,
+    );
+  }
+
+  const logCases = v2.cases.filter((item) => item.case_id.startsWith('M22-LOG'));
+  assert.equal(logCases.length, 5, 'v2.2 must cover the five MVP2.2 log paths');
+  for (const item of logCases) {
+    assert.ok(
+      item.assertions.some(
+        (entry) =>
+          entry.type === 'required_tool_used' &&
+          Array.isArray(entry.expected) &&
+          entry.expected.includes('log_query'),
+      ),
+      `${item.case_id} must require log_query`,
     );
   }
 });

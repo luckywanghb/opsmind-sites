@@ -63,6 +63,7 @@ const SAFE_TOOL_NAMES = new Set([
   'permission_query',
   'incident_query',
   'knowledge_search',
+  'log_query',
 ]);
 const SAFE_ACTIONS = new Set([
   'SEARCH',
@@ -86,6 +87,10 @@ const SAFE_ERROR_CODES = new Set([
   'TOOL_EXECUTION_FAILED',
   'READ_ONLY_POLICY_BLOCKED',
   'RUNTIME_LIMIT_REACHED',
+  'LOG_QUERY_INVALID_TIME',
+  'LOG_QUERY_INVALID_RANGE',
+  'LOG_QUERY_SPAN_TOO_LARGE',
+  'LOG_QUERY_UNSUPPORTED_LEVEL',
 ]);
 
 export interface SafeNodeFailureDiagnostic {

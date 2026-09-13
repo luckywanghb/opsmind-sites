@@ -80,11 +80,13 @@ const AgentGraphState = new StateSchema({
   correctionBudget: z.custom<StructuredCorrectionBudget>(() => true).default(() => createStructuredCorrectionBudget()),
   sopUpdate: z.custom<SopUpdate | null>(() => true).default(null),
   sopNoMatch: z.boolean().default(false),
+  /** MVP2.2: 排查中的受限日志检索挂起标记（sop_decide → select_tool → review → sop_decide）。 */
+  sopLogQuery: z.boolean().default(false),
 });
 
 /** Transient, run-scoped result of the sop_decide node consumed by the presenter. */
 interface SopUpdate {
-  route: 'present' | 'resolved' | 'unresolved' | 'fallback';
+  route: 'present' | 'resolved' | 'unresolved' | 'fallback' | 'tool';
   decision: SopStepDecisionOutput | null;
   recordedOutcome: SopStepOutcome | null;
   duplicate: boolean;
@@ -290,10 +292,10 @@ function validateContextualToolArguments(
   selectedTool: string,
   args: Record<string, unknown>,
 ): void {
-  if (selectedTool === 'incident_query') {
+  if (selectedTool === 'incident_query' || selectedTool === 'log_query') {
     const knownSystemId = confirmedSystemId(state);
     if (knownSystemId && args.system_id !== knownSystemId) {
-      throw new ToolValidationError('incident_query must preserve the confirmed system_id');
+      throw new ToolValidationError(`${selectedTool} must preserve the confirmed system_id`);
     }
     return;
   }
@@ -404,6 +406,9 @@ function executeRoute(state: GraphState): string {
 function reviewRoute(state: GraphState): string {
   const agent = canonical(state.agent);
   if (agent.safety.blockedReason) return 'generate_handoff';
+  // MVP2.2: 排查中的日志检索审阅后直接回到排查决策（带回日志证据），
+  // 不走常规 ACTION_DECISION，避免排查会话被绕行。
+  if (state.sopLogQuery) return 'sop_decide';
   if ((agent.tool.lastErrorCode && agent.loop.retryCount >= agent.loop.maxRetries) || agent.loop.roundCount >= agent.loop.maxRounds) return 'runtime_limit';
   return 'decide_action';
 }
@@ -420,6 +425,7 @@ function understandingRoute(state: GraphState): string {
 }
 
 function sopDecideRoute(state: GraphState): string {
+  if (state.sopUpdate?.route === 'tool') return 'select_tool';
   return state.sopUpdate?.route === 'fallback' ? 'decide_action' : 'present_sop_update';
 }
 
@@ -503,9 +509,14 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
     }))
     .addNode('select_tool', withProgress('select_tool', async (state: GraphState): Promise<GraphUpdate> => {
       try {
-        const invocation = await invoke(gateway, 'TOOL_SELECTION', profileForTask('TOOL_SELECTION', options.useConfiguredProfiles), toolSelectionMessages(state.agent, registry, options.prompts), parseToolSelection, 'select_tool', state.correctionBudget, reliabilityRecords);
+        const invocation = await invoke(gateway, 'TOOL_SELECTION', profileForTask('TOOL_SELECTION', options.useConfiguredProfiles), toolSelectionMessages(state.agent, registry, options.prompts, state.sopLogQuery), parseToolSelection, 'select_tool', state.correctionBudget, reliabilityRecords);
         const output = invocation.value;
         const call = registry.validateCall(output.selectedTool, output.arguments);
+        // MVP2.2: 排查中的日志检索挂起时只允许 log_query，其他选择属于
+        // 策略违规，走既有安全回退（转人工），不静默改选。
+        if (state.sopLogQuery && call.registration.spec.name !== 'log_query') {
+          throw new ToolValidationError('a pending troubleshooting log check requires log_query');
+        }
         validateContextualToolArguments(state.agent, call.registration.spec.name, call.arguments);
         const agent: OpsAgentState = {
           ...state.agent,
@@ -602,15 +613,29 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
           decision.decision === 'RECORD_OBSERVATION' && application.route === 'present'
             ? decision.observationOutcome
             : null;
+        // MVP2.2: QUERY_LOGS（route 'tool'）受工具调用预算约束；预算用尽
+        // 时降级为重新呈现当前步骤并给出诚实提示，绝不静默执行或静默吞掉。
+        let route = application.route;
+        let warning = application.warning;
+        let sopLogQuery = false;
+        if (route === 'tool') {
+          if (state.agent.loop.toolCallCount >= state.agent.loop.maxToolCalls) {
+            route = 'present';
+            warning = 'LOG_QUERY_BUDGET_EXHAUSTED';
+          } else {
+            sopLogQuery = true;
+          }
+        }
         return {
           agent: { ...state.agent, troubleshooting: application.session },
           sopUpdate: {
-            route: application.route,
+            route,
             decision,
             recordedOutcome,
             duplicate: application.duplicate,
-            warning: application.warning,
+            warning,
           },
+          sopLogQuery,
           ...(noSessionFallback ? { sopNoMatch: true } : {}),
           trace: traceModel(state.trace, 'sop_decide', 'SOP_STEP_DECISION', decision.decision, options.useConfiguredProfiles),
         };
@@ -626,6 +651,7 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
         return {
           sopUpdate: { route: 'fallback', decision: null, recordedOutcome: null, duplicate: false, warning: error instanceof SopStateError ? error.code : 'SOP_DECISION_REJECTED' },
           sopNoMatch: true,
+          sopLogQuery: false,
           trace: appendTrace(state.trace, { node: 'sop_decide', task: 'SOP_STEP_DECISION', profile: 'CHEAP', status: 'blocked', summary: error instanceof SopStateError ? error.code : 'SOP_DECISION_REJECTED' }),
         };
       }
@@ -662,6 +688,9 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
           recordedOutcome: update.recordedOutcome,
           duplicate: update.duplicate,
         });
+        if (update.warning === 'LOG_QUERY_BUDGET_EXHAUSTED') {
+          message += '\n\n提示：本轮可用查询次数已用完，未能执行日志检索；排查进度已保留，可以在新一轮继续。';
+        }
         taskStatus = session.status === 'PAUSED' ? 'ACTIVE' : 'WAITING_USER';
         isFinal = false;
       }
@@ -780,6 +809,9 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
     .addConditionalEdges('sop_decide', sopDecideRoute, {
       present_sop_update: 'present_sop_update',
       decide_action: 'decide_action',
+      // MVP2.2: QUERY_LOGS 决策驱动一次受限日志检索（select_tool 处强制
+      // 只允许 log_query），审阅后回到 sop_decide 继续排查决策。
+      select_tool: 'select_tool',
     })
     .addEdge('present_sop_update', END)
     .addConditionalEdges('decide_action', actionRoute, {
@@ -793,7 +825,7 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
     })
     .addConditionalEdges('select_tool', selectedToolRoute, { execute_tool: 'execute_tool', generate_handoff: 'generate_handoff' })
     .addConditionalEdges('execute_tool', executeRoute, { review_tool_result: 'review_tool_result', generate_handoff: 'generate_handoff' })
-    .addConditionalEdges('review_tool_result', reviewRoute, { decide_action: 'decide_action', runtime_limit: 'runtime_limit', generate_handoff: 'generate_handoff' })
+    .addConditionalEdges('review_tool_result', reviewRoute, { decide_action: 'decide_action', runtime_limit: 'runtime_limit', generate_handoff: 'generate_handoff', sop_decide: 'sop_decide' })
     .addEdge('runtime_limit', 'generate_handoff')
     .addEdge('generate_clarification', END)
     .addEdge('generate_response', END)
@@ -818,6 +850,7 @@ export async function runAgentWithTrace(state: OpsAgentState, gateway: ModelGate
         correctionBudget: createStructuredCorrectionBudget(),
         sopUpdate: null,
         sopNoMatch: false,
+        sopLogQuery: false,
       },
       { recursionLimit: GRAPH_RECURSION_LIMIT },
     );

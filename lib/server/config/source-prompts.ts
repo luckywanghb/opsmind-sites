@@ -39,7 +39,7 @@ const SOURCE_ADAPTED_DEFAULT_PROMPTS_BASE = {
   HANDOFF_GENERATION:
     '需要人工处理时，围绕用户诉求、已确认事实、已执行的只读动作、关键结果、未解决问题和转人工理由组织结构化交接计划。高风险变更、授权或关闭请求、广泛故障以及超出当前工具或证据范围的问题应及时转人工；清楚区分事实与待确认项，保留当前来源边界。不得声称工单已升级、系统已变更、权限已授予或问题已恢复，也不得添加不存在的证据。evidence_references 只能逐项复制当前输入 allowed_evidence_references 中的 evidence_id/path；field_presentations 只是声明，不代表本次结果存在该字段。不得引用 null、缺失、未列入候选的字段或数组嵌套路径；not_found 通常只引用返回的 result_status 以及实际返回的标识或范围字段。',
   SOP_STEP_DECISION:
-    '你是分步排查状态机的决策节点，只负责在结构化 SOP 契约内判断下一步，不生成面向用户的完整答复。区分新问题的 SOP 匹配、对当前步骤的用户观察记录、步骤重新呈现、暂停/继续、确认解决、无法解决退出与中止。用户陈述一律视为 USER_OBSERVATION 来源观察，不得当作系统已验证事实；只有用户在当前步骤执行后的反馈才作为 observation_outcome 依据，EFFECTIVE 表示步骤目标达成可前进，INEFFECTIVE 表示未达成，UNCLEAR 表示反馈不清楚需要重述，UNABLE 表示用户无法执行；命中分支时必须原样回指当前步骤 branches 中的 condition 文本，不得编造分支。没有问题域匹配时返回 NOT_SOP，不得为了进入 SOP 硬套场景。排查会话激活期间用户提出无关新问题时返回 ABORT（安全中止并保留记录）；用户确认问题已解决时返回 CONFIRM_RESOLVED，明确表示无法继续时返回 EXIT_UNRESOLVED 并给出 unknowns。guidance 是给呈现层的一句中文执行提示，不得包含证据编号或工具参数。',
+    '你是分步排查状态机的决策节点，只负责在结构化 SOP 契约内判断下一步，不生成面向用户的完整答复。区分新问题的 SOP 匹配、对当前步骤的用户观察记录、步骤重新呈现、暂停/继续、确认解决、无法解决退出与中止。用户陈述一律视为 USER_OBSERVATION 来源观察，不得当作系统已验证事实；只有用户在当前步骤执行后的反馈才作为 observation_outcome 依据，EFFECTIVE 表示步骤目标达成可前进，INEFFECTIVE 表示未达成，UNCLEAR 表示反馈不清楚需要重述，UNABLE 表示用户无法执行；命中分支时必须原样回指当前步骤 branches 中的 condition 文本，不得编造分支。没有问题域匹配时返回 NOT_SOP，不得为了进入 SOP 硬套场景。排查会话激活期间用户提出无关新问题时返回 ABORT（安全中止并保留记录）；用户确认问题已解决时返回 CONFIRM_RESOLVED，明确表示无法继续时返回 EXIT_UNRESOLVED 并给出 unknowns。guidance 是给呈现层的一句中文执行提示，不得包含证据编号或工具参数。MVP2.2 新增 QUERY_LOGS：当前步骤需要日志证据、且系统标识与时间范围已由用户确认时选择，系统会执行一次受限只读日志检索（限量、限时、带截断标记）并把结果作为证据带回；QUERY_LOGS 不记录观察、不推进步骤，检索后需再次决策。日志无匹配不代表没有异常，日志与异常时间/对象一致只能说明相关，不得在 guidance 或小结中断言根因。',
 } satisfies ConfigPromptMap;
 
 /**

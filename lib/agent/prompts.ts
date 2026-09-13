@@ -191,7 +191,13 @@ export function decisionMessages(
   ];
 }
 
-export function toolSelectionMessages(state: OpsAgentState, registry: ToolRegistry, prompts?: Partial<ConfigPromptMap>): ModelMessage[] {
+export function toolSelectionMessages(
+  state: OpsAgentState,
+  registry: ToolRegistry,
+  prompts?: Partial<ConfigPromptMap>,
+  /** MVP2.2: 排查会话中的受限日志检索挂起（sop_decide → select_tool）。 */
+  sopLogQueryPending = false,
+): ModelMessage[] {
   return [
     { role: 'system', content: baseSystem(state, 'read-only tool selection', 'TOOL_SELECTION', prompts) },
     {
@@ -204,6 +210,12 @@ export function toolSelectionMessages(state: OpsAgentState, registry: ToolRegist
         current_run_evidence: state.evidence.items.map((item) => ({ evidence_id: item.evidenceId, source: item.source, key_fields: item.keyFields })),
         available_tools: registry.describe(),
         loop: state.loop,
+        troubleshooting_log_check: sopLogQueryPending
+          ? {
+              pending: true,
+              rule: 'A troubleshooting log check is pending: you must select log_query with the confirmed system_id and a bounded time window (start/end with explicit timezone, span at most 24 hours). Selecting any other tool is rejected.',
+            }
+          : null,
         instruction:
           'Select exactly one registered read-only tool and provide only its typed arguments. Never select a write or unregistered capability.',
         output_shape: {
@@ -224,6 +236,8 @@ export function toolSelectionMessages(state: OpsAgentState, registry: ToolRegist
           'When the request is a complete searchable concept without a matching business record, select knowledge_search with the user query; do not request a missing system or site solely because the understanding intent is OTHER.',
           'For incident_query, copy an exact non-blank system_id from understanding.entities into arguments.system_id. For CONTINUE_CASE, when the current understanding omits it, carry forward the exact important_entities.system_id; omitting or changing a known system_id is rejected before execution. A fresh request must not inherit an old checkpoint system silently, and you must never compensate by querying only a site or broad scope.',
           'For work_order_query, copy work_order_id exactly from the current user query or a current typed evidence item. CONTINUE_CASE may carry the exact prior identifier from trusted context; do not derive a work_order_id from an incident_id, site, system, or model-only understanding, and an untrusted identifier is rejected before execution.',
+          'For log_query, system_id must follow the same preservation rule as incident_query; start and end must be ISO 8601 with an explicit timezone offset, the span must not exceed 24 hours, and level must be one of INFO/WARN/ERROR when provided. Invalid ranges return explicit LOG_QUERY_* error codes; narrow the window and retry instead of repeating identical arguments.',
+          'When troubleshooting_log_check.pending is true, selected_tool must be log_query.',
         ],
       }),
     },
@@ -402,6 +416,13 @@ export function sopDecisionMessages(state: OpsAgentState, prompts?: Partial<Conf
         important_entities: state.conversation.importantEntities,
         confirmed_facts: state.facts.confirmed,
         unresolved_questions: state.facts.unresolvedQuestions,
+        // MVP2.2: 排查中的受限日志检索结果作为证据带回，供下一步建议引用。
+        current_run_evidence: state.evidence.items.map((item) => ({
+          evidence_id: item.evidenceId,
+          source: item.source,
+          summary: item.summary,
+          key_fields: item.keyFields,
+        })),
         active_troubleshooting_session: locked,
         available_sop_documents: SOP_DOCUMENTS.filter((doc) => doc.status === 'ACTIVE').map((doc) => ({
           sop_document_id: doc.documentId,
@@ -440,6 +461,7 @@ export function sopDecisionMessages(state: OpsAgentState, prompts?: Partial<Conf
           'EXIT_UNRESOLVED: 用户表示无法继续、或反复无效，把 unknowns 补全后选择；表示无法操作且已达上限时系统会自动退出。',
           'ABORT: 用户切换到无关新问题时选择；当前排查会被安全中止并保留记录。',
           'NOT_SOP: 用户请求不属于任何 SOP 场景，或会话已结束时选择；随后走常规查询流程。',
+          'QUERY_LOGS: 当前步骤需要通过日志证据核查、且系统标识与时间范围已经确认时选择；系统会执行一次受限只读日志检索并把结果作为证据带回给你，随后你需要再次决策。QUERY_LOGS 不记录观察、不推进步骤；系统或时间范围未确认时先按当前步骤向用户确认，不要选择 QUERY_LOGS。日志无匹配不代表没有异常；日志与异常时间/对象一致只能说明相关，不能在 guidance 中断言根因。',
           'unknowns 只记录仍未确认的信息项，不得超过 20 条，每条不超过 500 字。',
           'guidance 是给呈现层的一句中文提示，说明你对本次决策的理由或对用户下一步的简短建议；不得包含证据编号、工具参数或 JSON。',
         ],
@@ -525,6 +547,7 @@ export function handoffSummaryMessages(state: OpsAgentState, prompts?: Partial<C
           'Never cite an evidence_id that is not listed in current_run_evidence; when unsure, use source USER with evidence_id null.',
           'User observations and user claims must never be presented as system-verified facts.',
           'unknowns: what is still unconfirmed or missing; do not pad with guesses.',
+          'Facts derived from log_query evidence must mention the query conditions (system and time range) inside the statement so the receiver can reproduce the lookup; a log gap is never proof that nothing abnormal happened, and time overlap with an incident only shows correlation, never root cause.',
           'suggested_next_steps: at most 10 concrete, actionable follow-ups for the human operator.',
           'Do not include Markdown, evidence references in prose, or any field not listed above.',
         ],

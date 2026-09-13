@@ -1,4 +1,11 @@
 import {
+  LogQueryError,
+  SYNTHETIC_LOG_RECORDS,
+  queryLogs,
+  validateLogQueryRequest,
+  type LogQueryResult,
+} from './logs';
+import {
   boundedText,
   enumValue,
   finiteObject,
@@ -68,11 +75,14 @@ type KnowledgeResponse = ToolResponse & {
   excerpt?: string;
 };
 
+export type LogQueryResponse = ToolResponse & LogQueryResult;
+
 export type OpsMindToolResponse =
   | WorkOrderResponse
   | PermissionResponse
   | IncidentResponse
-  | KnowledgeResponse;
+  | KnowledgeResponse
+  | LogQueryResponse;
 
 function strictKeys(
   value: JsonObject,
@@ -348,6 +358,85 @@ function validateKnowledgeResponse(value: unknown): KnowledgeResponse {
   return result;
 }
 
+function validateLogQueryResponse(value: unknown): LogQueryResponse {
+  if (!isRecord(value)) throw new Error('log_query result must be an object');
+  strictKeys(
+    value as JsonObject,
+    [
+      'result_status',
+      'message',
+      'system_id',
+      'start',
+      'end',
+      'level',
+      'error_code',
+      'keyword',
+      'matched_total',
+      'returned',
+      'truncated',
+      'entries',
+      'data_version',
+    ],
+    'log_query result',
+  );
+  const resultStatus = status(value.result_status);
+  if (resultStatus === 'insufficient_evidence') {
+    throw new Error('log_query result_status must be found or not_found');
+  }
+  if (typeof value.matched_total !== 'number' || !Number.isInteger(value.matched_total) || value.matched_total < 0) {
+    throw new Error('log_query matched_total must be a non-negative integer');
+  }
+  if (typeof value.returned !== 'number' || !Number.isInteger(value.returned) || value.returned < 0) {
+    throw new Error('log_query returned must be a non-negative integer');
+  }
+  if (typeof value.truncated !== 'boolean') {
+    throw new Error('log_query truncated must be boolean');
+  }
+  if (value.truncated !== (value.matched_total > value.returned)) {
+    throw new Error('log_query truncated flag is inconsistent with counts');
+  }
+  if (!Array.isArray(value.entries) || value.entries.length > 20) {
+    throw new Error('log_query entries must be a bounded array');
+  }
+  for (const entry of value.entries) {
+    if (!isRecord(entry)) throw new Error('log_query entry must be an object');
+    strictKeys(
+      entry as JsonObject,
+      ['timestamp', 'host', 'level', 'error_code', 'message', 'incident_id', 'work_order_id'],
+      'log_query entry',
+    );
+    requiredString(entry.timestamp, 'entry.timestamp', 64);
+    requiredString(entry.host, 'entry.host', 128);
+    enumValue(entry.level, ['INFO', 'WARN', 'ERROR'] as const, 'entry.level');
+    if (entry.error_code !== null) requiredString(entry.error_code, 'entry.error_code', 64);
+    requiredString(entry.message, 'entry.message', 512);
+    if (entry.incident_id !== null) requiredString(entry.incident_id, 'entry.incident_id', 64);
+    if (entry.work_order_id !== null) requiredString(entry.work_order_id, 'entry.work_order_id', 64);
+  }
+  if (value.returned !== value.entries.length) {
+    throw new Error('log_query returned must equal entries.length');
+  }
+  const response: LogQueryResponse = {
+    result_status: resultStatus as LogQueryResponse['result_status'],
+    ...(typeof value.message === 'string' ? { message: value.message } : {}),
+    system_id: requiredString(value.system_id, 'system_id', 256),
+    start: requiredString(value.start, 'start', 64),
+    end: requiredString(value.end, 'end', 64),
+    level: value.level === null ? null : (requiredString(value.level, 'level', 16) as LogQueryResponse['level']),
+    error_code: value.error_code === null ? null : requiredString(value.error_code, 'error_code', 64),
+    keyword: value.keyword === null ? null : requiredString(value.keyword, 'keyword', 128),
+    matched_total: value.matched_total,
+    returned: value.returned,
+    truncated: value.truncated,
+    entries: value.entries as LogQueryResponse['entries'],
+    data_version: requiredString(value.data_version, 'data_version', 64),
+  };
+  if (resultStatus === 'found' && response.entries.length === 0) {
+    throw new Error('log_query found result must carry at least one entry');
+  }
+  return response;
+}
+
 const WORK_ORDER_FIELDS: Record<string, ToolFieldPresentation> = {
   result_status: {
     label: '查询结果状态',
@@ -473,6 +562,45 @@ const KNOWLEDGE_FIELDS: Record<string, ToolFieldPresentation> = {
     label: '来源片段',
     valueKind: 'string',
     semantic: 'selected chunk only',
+  },
+};
+
+const LOG_FIELDS: Record<string, ToolFieldPresentation> = {
+  result_status: {
+    label: '查询结果状态',
+    valueKind: 'string',
+    semantic: 'result_status',
+  },
+  system_id: { label: '查询系统', valueKind: 'string', semantic: 'query condition' },
+  start: { label: '起始时间（含）', valueKind: 'string', semantic: 'query condition' },
+  end: { label: '结束时间（含）', valueKind: 'string', semantic: 'query condition' },
+  level: { label: '级别过滤', valueKind: 'string', semantic: 'query condition' },
+  error_code: { label: '错误码过滤', valueKind: 'string', semantic: 'query condition' },
+  keyword: { label: '关键词过滤', valueKind: 'string', semantic: 'query condition' },
+  matched_total: {
+    label: '总命中数',
+    valueKind: 'number',
+    semantic: 'bounded result count',
+  },
+  returned: {
+    label: '返回条数',
+    valueKind: 'number',
+    semantic: 'bounded result count',
+  },
+  truncated: {
+    label: '结果是否被截断',
+    valueKind: 'boolean',
+    semantic: 'truncation flag',
+  },
+  entries: {
+    label: '日志片段（时间/主机/级别/错误码/内容/关联标识）',
+    valueKind: 'array',
+    semantic: 'returned log excerpts',
+  },
+  data_version: {
+    label: '数据版本',
+    valueKind: 'string',
+    semantic: 'versioned provenance',
   },
 };
 
@@ -728,6 +856,7 @@ export const TOOL_NAMES = [
   'permission_query',
   'incident_query',
   'knowledge_search',
+  'log_query',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
@@ -809,6 +938,21 @@ const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
       system_id: inputString('可选的系统标识过滤条件。', 128),
     },
     required: ['query'],
+    additionalProperties: false,
+  },
+  log_query: {
+    type: 'object',
+    description:
+      '只读检索指定系统在一段时间范围内的合成运行日志。system_id、start、end 必填；start/end 必须是带显式时区的 ISO 8601（如 2026-09-04T00:00:00+08:00 或 Z），跨度不得超过 24 小时；level 仅支持 INFO/WARN/ERROR；error_code 与 keyword 可选。单次最多返回 20 条，超出时 truncated=true 且 matched_total 为总命中数；参数不合法返回明确错误码（LOG_QUERY_*）。未找到匹配日志（not_found）不代表系统无异常。',
+    properties: {
+      system_id: inputString('日志所属系统标识（必填）。', 256),
+      start: inputString('起始时间（含），带显式时区的 ISO 8601。', 64),
+      end: inputString('结束时间（含），带显式时区的 ISO 8601。', 64),
+      level: inputString('可选级别过滤：INFO、WARN 或 ERROR。', 16),
+      error_code: inputString('可选错误码精确过滤。', 64),
+      keyword: inputString('可选关键词过滤（匹配片段、错误码与主机名）。', 128),
+    },
+    required: ['system_id', 'start', 'end'],
     additionalProperties: false,
   },
 };
@@ -1114,8 +1258,24 @@ export function defaultToolRegistrations(
       validateKnowledgeResponse,
       async (request) => searchKnowledge(request, chunks),
     ),
+    registration(
+      {
+        name: 'log_query',
+        description:
+          '只读检索指定系统在一段时间范围内的合成运行日志（system_id、start、end 必填，时间必须带显式时区，跨度不超过 24 小时；可选 level/error_code/keyword 过滤）。单次最多返回 20 条，超出返回截断标记与总命中数；参数不合法返回明确错误码而不是空结果。未找到匹配日志不代表系统无异常；日志与事件/工单时间或对象一致只能说明相关，不能直接认定根因。工单状态、当前事件、SOP/FAQ 请分别使用 work_order_query、incident_query、knowledge_search。',
+        mode: 'READ_ONLY',
+        timeoutSeconds: 30,
+        retryable: true,
+        fields: LOG_FIELDS,
+      },
+      validateLogQueryRequest,
+      validateLogQueryResponse,
+      async (request) => queryLogs(request, SYNTHETIC_LOG_RECORDS),
+    ),
   ];
 }
+
+export { LogQueryError } from './logs';
 
 export class ToolPolicyError extends Error {
   readonly code = 'READ_ONLY_POLICY_BLOCKED';
@@ -1254,9 +1414,11 @@ export class ToolRegistry {
         status: 'failed',
         output: null,
         errorCode:
-          error instanceof Error && error.message === 'tool timed out'
-            ? 'TOOL_TIMEOUT'
-            : 'TOOL_EXECUTION_FAILED',
+          error instanceof LogQueryError
+            ? error.code
+            : error instanceof Error && error.message === 'tool timed out'
+              ? 'TOOL_TIMEOUT'
+              : 'TOOL_EXECUTION_FAILED',
         errorMessage: null,
       };
     } finally {

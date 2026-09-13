@@ -809,6 +809,7 @@ export const TOOL_PROGRESS_LABELS: Record<string, string> = {
   work_order_query: '工单查询',
   permission_query: '权限查询',
   knowledge_search: '知识库检索',
+  log_query: '日志检索',
 };
 
 export const ACTION_PROGRESS_LABELS: Record<string, string> = {
