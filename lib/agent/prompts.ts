@@ -152,6 +152,17 @@ export function decisionMessages(
       content: json({
         current_query: state.conversation.currentQuery,
         ...(sopHint ? { sop_hint: sopHint } : {}),
+        understanding: state.understanding,
+        task: state.task,
+        facts: state.facts,
+        current_run_evidence: state.evidence.items.map((item) => ({
+          evidence_id: item.evidenceId,
+          source: item.source,
+          summary: item.summary,
+          key_fields: item.keyFields,
+          metadata: item.metadata,
+        })),
+        latest_tool_review: state.tool.reviewSummary,
         sop_routing: {
           active_session: session
             ? {
@@ -170,17 +181,6 @@ export function decisionMessages(
             problem_description: doc.problemDescription,
           })),
         },
-        understanding: state.understanding,
-        task: state.task,
-        facts: state.facts,
-        current_run_evidence: state.evidence.items.map((item) => ({
-          evidence_id: item.evidenceId,
-          source: item.source,
-          summary: item.summary,
-          key_fields: item.keyFields,
-          metadata: item.metadata,
-        })),
-        latest_tool_review: state.tool.reviewSummary,
         available_read_only_tools: registry.describe(),
         loop: state.loop,
         policy: {
@@ -203,12 +203,16 @@ export function decisionMessages(
           'primary_intent, request_type, risk_signal, task status, and tool review recommendations are input context, not ACTION_DECISION output fields; in particular CHECK_STATUS, DIAGNOSE, and HOW_TO are request_type values, never action values.',
           'A valid instance has exactly the keys action, goal, and rationale, for example {"action":"SEARCH","goal":"...","rationale":"..."}; do not rename rationale to reason.',
           'When a complete identifier and scope have a typed found or not_found result, that result is answerable current evidence; for complete multi-source queries with not_found results, reply with those source boundaries instead of asking for more information, and do not repeat the same tool signature.',
+          'A typed not_found for a complete single-source identifier query is equally a final answer: REPLY that the registry has no matching record and cite the not_found boundary. A not_found result is never a user-suppliable blocker — never ASK_USER to confirm or re-supply a complete identifier; an object with no registry record has no live process to guide, so SOP_GUIDE does not apply to it.',
           'A complete searchable concept with primary_intent OTHER should use SEARCH with knowledge_search and then reply with not_found when no knowledge matches; OTHER alone is not a reason to ask the user.',
           'For an ordinary correlation or cross-source request that is safe to query and has the relevant registered tools available, evidence from only one source is incomplete; keep SEARCH and select each still-missing relevant source before REPLY. If the request is high-risk, asks for a write, authorization, or approval, exceeds current tool capability, or a needed tool is unavailable, TRANSFER_HUMAN immediately instead of querying merely to complete source coverage.',
+          'This cross-source completion duty also applies to follow-up questions in the same conversation (CONTINUE_CASE): when the user asks whether the earlier object relates to another source (a site incident, a system, logs) and the conversation or understanding.entities already carries the identifiers, treat it as a cross-source request — keep SEARCH, select each still-missing relevant registered source, then REPLY with the relation summarized from the combined evidence.',
           'For a combined permission-status and application-procedure request with a concrete user/system, permission_query must be completed before knowledge_search; do not treat a procedure document as current permission evidence.',
-          'SOP_GUIDE: choose only when the user has an ongoing operations problem whose symptoms match one of sop_routing.available_sop_documents (a guided step-by-step troubleshooting flow where the user executes checks and reports observations), no troubleshooting session is active, and no sop_hint is present. Prefer SOP_GUIDE over SEARCH or REPLY for such a matched scenario; a plain status lookup or how-to question is not SOP_GUIDE. A request to act on a stuck, stalled, failed, or unattended operations object (跟进、解决、为什么不动) is a SOP_GUIDE scenario when the catalog has a matching problem_description: one optional read-only status lookup may precede it, but the next action after that evidence must be SOP_GUIDE, never REPLY or END_CONVERSATION ending the follow-up. When sop_hint states this round has no matching SOP, do not choose SOP_GUIDE again.',
+          'SOP_GUIDE: choose only when the user has an ongoing operations problem whose symptoms match one of sop_routing.available_sop_documents (a guided step-by-step troubleshooting flow where the user executes checks and reports observations), no troubleshooting session is active, and no sop_hint is present. Prefer SOP_GUIDE over SEARCH or REPLY for such a matched scenario; a plain status lookup or how-to question is not SOP_GUIDE. A request to act on a stuck, stalled, failed, or unattended operations object (跟进、催办、解决、处理、帮我推进), or a bare problem statement that an identified object is stalled (for example 「工单 X 卡在审批中三天了」), is a SOP_GUIDE scenario when the catalog has a matching problem_description: one optional read-only status lookup may precede it, but the next action after that evidence must be SOP_GUIDE, never REPLY or END_CONVERSATION ending the follow-up. In contrast, an explicit question about a concretely identified object (为什么卡在X / 怎么回事 / 查一下到哪一步 / 现在状态是什么) is a read-and-reply request even when the object is stalled and resembles a catalog symptom description: answer from the typed evidence with REPLY. SOP_GUIDE needs a request to act, a bare stalled-object problem statement, or a symptom description without a concrete typed identifier; an identified object merely being stalled is not SOP_GUIDE when the user is asking a question. When sop_hint states this round has no matching SOP, do not choose SOP_GUIDE again.',
           'Handoff intent maps to TRANSFER_HUMAN: when the user asks to hand the case to a human, transfer it, or generate handoff material (for example 「生成交接单」/「交接单」/「交接材料」/「转给同事处理」), choose TRANSFER_HUMAN — this is especially true when sop_routing.active_session shows a finished session (EXITED_UNRESOLVED, RESOLVED, or ABORTED), because the structured handoff document is compiled from that session record. A handoff request is never SOP_GUIDE, SEARCH, REPLY, or END_CONVERSATION.',
           'Runtime anomaly evidence: when the user describes a runtime error or abnormal behavior within a concrete time window and log_query is among available_read_only_tools, SEARCH with log_query (bounded window with explicit timezone) is the right evidence source; when static records and runtime symptoms conflict, check log_query before concluding. No matching logs never proves normality. A rejected log_query time span is a parameter correction, never a reason to TRANSFER_HUMAN: narrow the window within the limit and retry, or ASK_USER for the exact time range. When the user already supplied a concrete time window for log evidence, do not ASK_USER for the range before the first log_query: run log_query and let the tool boundary correct an over-wide span.',
+          'Reserve END_CONVERSATION for explicit close or goodbye requests from the user; a substantive follow-up question is never answered by ending the conversation.',
+          'Once every relevant registered source has current evidence, the question is answerable: synthesize the evidence and REPLY — do not ASK_USER to confirm before answering, and do not convert a completed evidence set into a question back to the user.',
           'Do not return nested objects or any fields named decision, search_request, loop_control, round, reason, or required_parameters.',
         ],
       }),
