@@ -81,6 +81,36 @@ export async function runD1Batch(
 }
 
 /**
+ * Execute bounded read statements against one D1 visibility point.
+ *
+ * D1 batches are transactional. Read repositories use this when a parent
+ * row and its child rows form one typed record; separate requests can
+ * otherwise observe a terminal parent before its children (or a new config
+ * pointer before the pointed-to snapshot) is visible to a subsequent read.
+ */
+export async function runD1ReadBatch(
+  db: D1Db,
+  statements: D1PreparedStatement[],
+): Promise<unknown[][]> {
+  try {
+    const results = await db.batch(statements);
+    assertD1BatchSucceeded(results as unknown[], statements.length);
+    return (results as unknown[]).map((result) => {
+      const candidate = result as D1ResultLike | null;
+      if (!Array.isArray(candidate?.results)) throw new D1BatchError();
+      return candidate.results;
+    });
+  } catch (error) {
+    if (error instanceof D1BatchError) throw error;
+    throw new D1BatchError(
+      isConstraintFailure(error),
+      isCasAssertionFailure(error),
+      isUniqueConstraintFailure(error),
+    );
+  }
+}
+
+/**
  * Build one guarded INSERT ... SELECT for one child row.
  *
  * Worker D1's SQLite build accepts only five terms in a compound SELECT and

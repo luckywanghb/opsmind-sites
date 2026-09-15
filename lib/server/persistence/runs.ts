@@ -29,6 +29,7 @@ import {
   isUniqueConstraintFailure,
   prepare,
   runD1Batch,
+  runD1ReadBatch,
   type D1Db,
 } from './d1';
 import {
@@ -54,19 +55,6 @@ const RUN_STEP_COLUMNS = [
 const EVIDENCE_COLUMNS = ['run_id', 'sequence', 'evidence_id', 'evidence_json'];
 const ASSERT_STEP_COLUMNS = RUN_STEP_COLUMNS;
 const ASSERT_EVIDENCE_COLUMNS = EVIDENCE_COLUMNS;
-
-async function firstRow(
-  db: D1Db,
-  query: string,
-  bindings: unknown[],
-): Promise<StoredRow | null> {
-  try {
-    const result = await prepare(db, query, bindings).first<StoredRow>();
-    return result ?? null;
-  } catch {
-    throw new RunPersistenceError();
-  }
-}
 
 async function allRows(
   db: D1Db,
@@ -392,27 +380,38 @@ export class D1RunRepository implements RunRepository {
       'ownerUserId',
       MAX_CONVERSATION_IDENTITY_LENGTH,
     );
-    const row = await firstRow(
-      this.db,
-      `SELECT * FROM agent_runs
-       WHERE run_id = ? AND owner_user_id = ?`,
-      [runId, userId],
-    );
+    let rows: unknown[][];
+    try {
+      // Terminal finalization commits the parent and children in one batch.
+      // Read all parts at one D1 visibility point so a detail request cannot
+      // observe the terminal parent before its child rows are visible.
+      rows = await runD1ReadBatch(this.db, [
+        prepare(
+          this.db,
+          `SELECT * FROM agent_runs
+           WHERE run_id = ? AND owner_user_id = ?`,
+          [runId, userId],
+        ),
+        prepare(
+          this.db,
+          `SELECT sequence, node, task, profile, status, summary
+           FROM run_steps WHERE run_id = ? ORDER BY sequence ASC`,
+          [runId],
+        ),
+        prepare(
+          this.db,
+          `SELECT sequence, evidence_id, evidence_json
+           FROM evidence_records WHERE run_id = ? ORDER BY sequence ASC`,
+          [runId],
+        ),
+      ]);
+    } catch {
+      throw new RunPersistenceError();
+    }
+    const row = (rows[0]?.[0] as StoredRow | undefined) ?? null;
     if (!row) return null;
-    const [stepRows, evidenceRows] = await Promise.all([
-      allRows(
-        this.db,
-        `SELECT sequence, node, task, profile, status, summary
-         FROM run_steps WHERE run_id = ? ORDER BY sequence ASC`,
-        [runId],
-      ),
-      allRows(
-        this.db,
-        `SELECT sequence, evidence_id, evidence_json
-         FROM evidence_records WHERE run_id = ? ORDER BY sequence ASC`,
-        [runId],
-      ),
-    ]);
+    const stepRows = (rows[1] ?? []) as StoredRow[];
+    const evidenceRows = (rows[2] ?? []) as StoredRow[];
     const steps = stepRows.map(canonicalStoredStep);
     const evidence = evidenceRows.map(canonicalStoredEvidence);
     try {

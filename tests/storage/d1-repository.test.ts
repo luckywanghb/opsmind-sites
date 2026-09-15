@@ -3,10 +3,17 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { getPlatformProxy } from 'wrangler';
-import type { D1Database } from '@cloudflare/workers-types';
+import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 
 import { D1ConversationRepository } from '../../lib/server/persistence/conversations';
+import { RunDataIntegrityError } from '../../lib/server/persistence/errors';
 import { D1RunRepository } from '../../lib/server/persistence/runs';
+import {
+  canonicalStoredEvidence,
+  canonicalStoredRun,
+  canonicalStoredStep,
+  type StoredRow,
+} from '../../lib/server/persistence/validation';
 import type { RunRecord } from '../../lib/agent/types';
 
 async function withD1<T>(fn: (db: D1Database) => Promise<T>): Promise<T> {
@@ -143,6 +150,86 @@ void test('D1 run finalization persists seven steps and multiple evidence rows a
       stored.evidence.map((item) => item.evidenceId),
       ['E1', 'E2', 'E3'],
     );
+  });
+});
+
+void test('D1 run detail reads the parent and child rows in one batch', async () => {
+  await withD1(async (db) => {
+    const initial = startedRun('run-detail-read-batch', 'request-detail-read-batch');
+    await new D1RunRepository(db).createStarted(initial);
+    await new D1RunRepository(db).finalizeSucceeded({ run: terminalRun(initial.runId, initial.requestId, 2, 2) });
+
+    let batchCount = 0;
+    const originalBatch = db.batch.bind(db);
+    const observedDb = new Proxy(db, {
+      get(target, property, receiver) {
+        if (property === 'batch') {
+          return (statements: D1PreparedStatement[]) => {
+            batchCount += 1;
+            return originalBatch(statements);
+          };
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    }) as D1Database;
+
+    const stored = await new D1RunRepository(observedDb).getRun({
+      runId: initial.runId,
+      userId: initial.ownerUserId,
+    });
+    assert.ok(stored);
+    assert.equal(stored.steps.length, 2);
+    assert.equal(stored.evidence.length, 2);
+    assert.equal(batchCount, 1);
+  });
+});
+
+void test('D1 run detail avoids the parent-child visibility race from the legacy reader', async () => {
+  await withD1(async (db) => {
+    const initial = startedRun('run-detail-visibility-race', 'request-detail-visibility-race');
+    const terminal = terminalRun(initial.runId, initial.requestId, 2, 2);
+    const repository = new D1RunRepository(db);
+    await repository.createStarted(initial);
+
+    // Model the old firstRow + two allRows sequence. A finalize can commit
+    // between those independent reads, leaving a STARTED parent next to
+    // terminal child rows; canonical storage validation correctly rejects the
+    // mixed record as RUN_DATA_INTEGRITY_ERROR.
+    const parent = await db
+      .prepare('SELECT * FROM agent_runs WHERE run_id = ? AND owner_user_id = ?')
+      .bind(initial.runId, initial.ownerUserId)
+      .first<StoredRow>();
+    assert.ok(parent);
+    await repository.finalizeSucceeded({ run: terminal });
+    const [stepResult, evidenceResult] = await Promise.all([
+      db
+        .prepare('SELECT sequence, node, task, profile, status, summary FROM run_steps WHERE run_id = ? ORDER BY sequence ASC')
+        .bind(initial.runId)
+        .all<StoredRow>(),
+      db
+        .prepare('SELECT sequence, evidence_id, evidence_json FROM evidence_records WHERE run_id = ? ORDER BY sequence ASC')
+        .bind(initial.runId)
+        .all<StoredRow>(),
+    ]);
+    assert.throws(
+      () => canonicalStoredRun(
+        parent,
+        stepResult.results.map(canonicalStoredStep),
+        evidenceResult.results.map(canonicalStoredEvidence),
+      ),
+      (error: unknown) => error instanceof RunDataIntegrityError,
+    );
+
+    // The batch reader observes the committed terminal parent and both child
+    // collections together, so the same interleaving is now a valid detail.
+    const stored = await repository.getRun({
+      runId: initial.runId,
+      userId: initial.ownerUserId,
+    });
+    assert.ok(stored);
+    assert.equal(stored.lifecycleStatus, 'SUCCEEDED');
+    assert.equal(stored.steps.length, 2);
+    assert.equal(stored.evidence.length, 2);
   });
 });
 

@@ -6,11 +6,13 @@ import { MODEL_TASKS } from '../../lib/agent/types';
 import { DEFAULT_KNOWLEDGE_DOCUMENTS } from '../../lib/agent/tools';
 import {
   BUILTIN_CONFIG_VERSION_ID,
+  LEGACY_BUILTIN_V2_CONFIG_VERSION_ID,
   LEGACY_BUILTIN_CONFIG_VERSION_ID,
   builtinSnapshot,
 } from '../../lib/server/config/defaults';
 import { DEFAULT_CONFIG_MODEL_ROUTES } from '../../lib/config/contracts';
 import {
+  LEGACY_BUILTIN_V2_PROMPTS,
   SHARED_PROMPT_CHAR_COUNTS,
   SHARED_PROMPT_INTEGRATION,
   SHARED_PROMPT_RELEASE_ID,
@@ -20,7 +22,7 @@ import {
 
 void test('shared default release covers the seven current model tasks', () => {
   const snapshot = builtinSnapshot();
-  assert.equal(SHARED_PROMPT_RELEASE_ID, 'course-source-2026-09-08');
+  assert.equal(SHARED_PROMPT_RELEASE_ID, 'course-source-2026-09-15');
   assert.equal(snapshot.versionId, BUILTIN_CONFIG_VERSION_ID);
   assert.deepEqual(Object.keys(snapshot.prompts).sort(), [...MODEL_TASKS].sort());
   assert.deepEqual(snapshot.prompts, SOURCE_ADAPTED_DEFAULT_PROMPTS);
@@ -56,6 +58,14 @@ void test('new defaults do not teach course-only output fields or tools', () => 
   const promptText = Object.values(SOURCE_ADAPTED_DEFAULT_PROMPTS).join('\n');
   assert.doesNotMatch(promptText, /WORKFLOW_QUERY|CODE_SEARCH|BUSINESS_DATA_QUERY|INTERFACE_STATUS_QUERY/);
   assert.doesNotMatch(promptText, /workflow_id|required_parameters|tool_name|missing_arguments/);
+  assert.deepEqual(
+    builtinSnapshot(LEGACY_BUILTIN_V2_CONFIG_VERSION_ID).prompts,
+    LEGACY_BUILTIN_V2_PROMPTS,
+  );
+  assert.notDeepEqual(
+    builtinSnapshot(LEGACY_BUILTIN_V2_CONFIG_VERSION_ID).prompts.ACTION_DECISION,
+    builtinSnapshot().prompts.ACTION_DECISION,
+  );
   assert.equal(
     builtinSnapshot(LEGACY_BUILTIN_CONFIG_VERSION_ID).prompts.REQUEST_UNDERSTANDING,
     '识别用户真正要解决的运维问题，保留明确的系统、站点、用户和工单标识；不要猜测缺失事实。',
@@ -108,6 +118,12 @@ void test('shared action and clarification prompts preserve the fixed output bou
   assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.ACTION_DECISION, /询问“是否有故障”“是否影响”“当前是否正常”/);
   assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.ACTION_DECISION, /目标工具的必需标识已经确认时直接 SEARCH/);
   assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.ACTION_DECISION, /没有更多资料或无法补充时，直接 REPLY/);
+  assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.ACTION_DECISION, /固定路由契约/);
+  assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.ACTION_DECISION, /安全和能力边界优先于普通查询/);
+  assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.ACTION_DECISION, /明确要求转人工.*TRANSFER_HUMAN/);
+  assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.ACTION_DECISION, /请求超出已注册工具能力时，立即选择 TRANSFER_HUMAN/);
+  assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.ACTION_DECISION, /不按固定词句做分支/);
+  assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.ACTION_DECISION, /对象处于停滞状态本身不能把这类问题升级为 SOP_GUIDE/);
   assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.TOOL_SELECTION, /incident_query 的 scope 只能原样填写来源已确认的精确服务或子系统影响范围/);
   assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.TOOL_SELECTION, /故障程度、症状和用户问句中的“大面积”“整体”“范围”等待核实描述不是 scope/);
   assert.match(SOURCE_ADAPTED_DEFAULT_PROMPTS.TOOL_SELECTION, /work_order_query 已有完整工单编号时立即查询/);

@@ -10,6 +10,7 @@ import {
 } from '@/lib/config/contracts';
 import {
   LEGACY_BUILTIN_V1_PROMPTS,
+  LEGACY_BUILTIN_V2_PROMPTS,
   SOURCE_ADAPTED_DEFAULT_PROMPTS,
 } from './source-prompts';
 
@@ -17,10 +18,13 @@ import {
  * Bump this identifier whenever the frozen knowledge documents or default
  * prompt/routes change. Historical runs keep the old value in metadata.
  */
-export const BUILTIN_CONFIG_VERSION_ID = 'builtin-v2' as const;
+export const BUILTIN_V3_CONFIG_VERSION_ID = 'builtin-v3' as const;
+export const BUILTIN_CONFIG_VERSION_ID = BUILTIN_V3_CONFIG_VERSION_ID;
+export const LEGACY_BUILTIN_V2_CONFIG_VERSION_ID = 'builtin-v2' as const;
 export const LEGACY_BUILTIN_CONFIG_VERSION_ID = 'builtin-v1' as const;
 export const BUILTIN_CONFIG_VERSION_IDS = [
   BUILTIN_CONFIG_VERSION_ID,
+  LEGACY_BUILTIN_V2_CONFIG_VERSION_ID,
   LEGACY_BUILTIN_CONFIG_VERSION_ID,
 ] as const;
 export type BuiltinConfigVersionId = (typeof BUILTIN_CONFIG_VERSION_IDS)[number];
@@ -30,12 +34,16 @@ export const DEFAULT_CONFIG_PROMPTS: ConfigPromptMap = {
   ...SOURCE_ADAPTED_DEFAULT_PROMPTS,
 };
 
-export { LEGACY_BUILTIN_V1_PROMPTS, SOURCE_ADAPTED_DEFAULT_PROMPTS } from './source-prompts';
+export {
+  LEGACY_BUILTIN_V1_PROMPTS,
+  LEGACY_BUILTIN_V2_PROMPTS,
+  SOURCE_ADAPTED_DEFAULT_PROMPTS,
+} from './source-prompts';
 
 /**
- * The v2 release freezes the knowledge snapshot alongside its Prompt map.
- * Keep this copy independent from the tool fixture so a later fixture change
- * cannot rewrite either builtin version when an old snapshot is read.
+ * The v2/v3 releases freeze the knowledge snapshot alongside their Prompt
+ * maps. Keep this copy independent from the tool fixture so a later fixture
+ * change cannot rewrite either builtin version when an old snapshot is read.
  */
 const BUILTIN_V2_KNOWLEDGE_DOCUMENTS: readonly ConfigKnowledgeDocument[] = [
   {
@@ -324,7 +332,12 @@ export function isBuiltinConfigVersionId(value: string): value is BuiltinConfigV
 
 export function builtinSnapshot(versionId: BuiltinConfigVersionId = BUILTIN_CONFIG_VERSION_ID): ConfigSnapshot {
   const isLegacy = versionId === LEGACY_BUILTIN_CONFIG_VERSION_ID;
-  const timestamp = isLegacy ? '2026-09-07T00:00:00.000Z' : '2026-09-08T00:00:00.000Z';
+  const isLegacyV2 = versionId === LEGACY_BUILTIN_V2_CONFIG_VERSION_ID;
+  const timestamp = isLegacy
+    ? '2026-09-07T00:00:00.000Z'
+    : isLegacyV2
+      ? '2026-09-08T00:00:00.000Z'
+      : '2026-09-15T00:00:00.000Z';
   return {
     snapshotId: versionId,
     versionId,
@@ -333,7 +346,13 @@ export function builtinSnapshot(versionId: BuiltinConfigVersionId = BUILTIN_CONF
     publishedAt: timestamp,
     restoredFromVersionId: null,
     knowledgeDocuments: cloneDocuments(versionId),
-    prompts: { ...(isLegacy ? LEGACY_BUILTIN_V1_PROMPTS : DEFAULT_CONFIG_PROMPTS) },
+    prompts: {
+      ...(isLegacy
+        ? LEGACY_BUILTIN_V1_PROMPTS
+        : isLegacyV2
+          ? LEGACY_BUILTIN_V2_PROMPTS
+          : DEFAULT_CONFIG_PROMPTS),
+    },
     routes: cloneRoutes(versionId),
   };
 }

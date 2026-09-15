@@ -200,9 +200,9 @@ export interface FeedbackResponse {
 }
 
 /**
- * Canonical builtin-v2 defaults shown in the configuration page and used for
- * a new unconfigured owner. builtin-v1 and published owner snapshots keep
- * their own route copies.
+ * Canonical builtin-v3 defaults shown in the configuration page and used for
+ * a new unconfigured owner. builtin-v1, builtin-v2, and published owner
+ * snapshots keep their own route copies.
  */
 export const DEFAULT_CONFIG_MODEL_ROUTES: ConfigModelRoutes = {
   CHEAP: { profile: 'CHEAP', provider: 'deepseek', model: 'deepseek-v4-pro' },

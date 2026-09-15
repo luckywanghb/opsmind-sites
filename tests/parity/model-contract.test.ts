@@ -129,6 +129,10 @@ void test('each model prompt carries explicit enum rules separate from output sh
   assert.ok(hasSchemaRule(understanding, RISK_SIGNALS.join(' | ')));
 
   const decision = promptPayload(decisionMessages(state, registry));
+  const decisionSystem = decisionMessages(state, registry).find((message) => message.role === 'system');
+  assert.ok(decisionSystem);
+  assert.match(decisionSystem.content, /Safety and capability take precedence over ordinary lookup routing/);
+  assert.match(decisionSystem.content, /choose TRANSFER_HUMAN immediately/);
   assert.ok(hasSchemaRule(decision, AGENT_ACTIONS.join(' | ')));
   // MVP2.0 路由修复：ACTION_DECISION 输入必须携带 SOP 目录与排查会话
   // 状态，schema_rules 必须解释 SOP_GUIDE / 交接转人工 / 日志证据的

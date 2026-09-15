@@ -18,6 +18,7 @@ import {
   type FeedbackRecord,
   type FeedbackUpdateRequest,
 } from '@/lib/config/contracts';
+import { isRecord } from '@/lib/agent/types';
 import { MAX_CONVERSATION_IDENTITY_LENGTH } from '@/lib/server/persistence/contracts';
 import {
   assertChangesSql,
@@ -27,6 +28,7 @@ import {
   isUniqueConstraintFailure,
   prepare,
   runD1Batch,
+  runD1ReadBatch,
   type D1Db,
 } from '@/lib/server/persistence/d1';
 import {
@@ -43,6 +45,7 @@ import {
 } from './errors';
 import {
   builtinSnapshot,
+  BUILTIN_V3_CONFIG_VERSION_ID,
   BUILTIN_CONFIG_VERSION_IDS,
   type BuiltinConfigVersionId,
   contentFromSnapshot,
@@ -63,6 +66,15 @@ import {
 const MAX_ID_LENGTH = 128;
 const MAX_LIMIT = 100;
 const CONFIG_DRAFT_ASSERT_COLUMNS = ['owner_user_id', 'revision', 'draft_json', 'updated_at'];
+const LEGACY_PERSISTED_PROMPT_TASKS = [
+  'REQUEST_UNDERSTANDING',
+  'ACTION_DECISION',
+  'TOOL_SELECTION',
+  'TOOL_RESULT_REVIEW',
+  'CLARIFICATION',
+  'RESPONSE_GENERATION',
+  'HANDOFF_GENERATION',
+] as const;
 
 type Row = Record<string, unknown>;
 
@@ -114,6 +126,32 @@ function parseJson(value: unknown): unknown {
   }
 }
 
+/**
+ * MVP2.0 added SOP_STEP_DECISION to the editable prompt map after some
+ * owners already had revision-zero drafts or published snapshots persisted.
+ * Those records have exactly the former seven prompt keys. Accept that one
+ * known storage evolution by filling only the new node from the current
+ * builtin; all other shape and value checks still run through the strict
+ * canonical validators below. Request payloads never use this helper.
+ */
+function normalizeLegacyPersistedPromptShape(value: unknown): unknown {
+  if (!isRecord(value) || !isRecord(value.prompts) || Object.prototype.hasOwnProperty.call(value.prompts, 'SOP_STEP_DECISION')) {
+    return value;
+  }
+  const promptKeys = Object.keys(value.prompts).sort();
+  const expectedKeys = [...LEGACY_PERSISTED_PROMPT_TASKS].sort();
+  if (promptKeys.length !== expectedKeys.length || promptKeys.some((key, index) => key !== expectedKeys[index])) {
+    return value;
+  }
+  return {
+    ...value,
+    prompts: {
+      ...value.prompts,
+      SOP_STEP_DECISION: builtinSnapshot(BUILTIN_V3_CONFIG_VERSION_ID).prompts.SOP_STEP_DECISION,
+    },
+  };
+}
+
 function rowString(row: Row, field: string): string {
   const value = row[field];
   if (typeof value !== 'string') throw new ConfigPersistenceError();
@@ -149,7 +187,7 @@ async function allRows(db: D1Db, sql: string, bindings: unknown[]): Promise<Row[
 
 function snapshotFromRow(row: Row): ConfigSnapshot {
   try {
-    const snapshot = canonicalSnapshot(parseJson(row.snapshot_json));
+    const snapshot = canonicalSnapshot(normalizeLegacyPersistedPromptShape(parseJson(row.snapshot_json)));
     if (
       snapshot.versionId !== rowString(row, 'version_id') ||
       snapshot.snapshotId !== rowString(row, 'snapshot_id') ||
@@ -164,7 +202,7 @@ function snapshotFromRow(row: Row): ConfigSnapshot {
 
 function previewSnapshotFromRow(row: Row): ConfigVersionEntry {
   try {
-    const snapshot = canonicalSnapshot(parseJson(row.snapshot_json));
+    const snapshot = canonicalSnapshot(normalizeLegacyPersistedPromptShape(parseJson(row.snapshot_json)));
     if (
       snapshot.versionId !== rowString(row, 'preview_id') ||
       snapshot.snapshotId !== rowString(row, 'snapshot_id') ||
@@ -185,7 +223,7 @@ function draftFromRow(row: Row): ConfigDraft {
   try {
     return {
       ...canonicalDraft({
-        ...(canonicalDraftContent(parseJson(row.draft_json)) as ConfigDraftContent),
+        ...(canonicalDraftContent(normalizeLegacyPersistedPromptShape(parseJson(row.draft_json))) as ConfigDraftContent),
         revision: rowNumber(row, 'revision'),
         updatedAt: rowString(row, 'updated_at'),
       }),
@@ -304,21 +342,39 @@ export class D1ConfigRepository implements ConfigRepository {
   }
 
   private async activeSnapshot(owner: string): Promise<{ snapshot: ConfigSnapshot; versionId: string }> {
-    const activeRow = await firstRow(
-      this.db,
-      `SELECT version_id FROM config_active WHERE owner_user_id = ?`,
-      [owner],
-    );
+    let rows: unknown[][];
+    try {
+      // Publish writes the pointer and immutable version in one batch. Read
+      // both in one D1 batch as well, so a request cannot observe a new
+      // pointer before the pointed-to snapshot is visible.
+      rows = await runD1ReadBatch(this.db, [
+        prepare(
+          this.db,
+          `SELECT version_id FROM config_active WHERE owner_user_id = ?`,
+          [owner],
+        ),
+        prepare(
+          this.db,
+          `SELECT versions.*
+           FROM config_active AS active
+           JOIN config_versions AS versions
+             ON versions.owner_user_id = active.owner_user_id
+            AND versions.version_id = active.version_id
+           WHERE active.owner_user_id = ?`,
+          [owner],
+        ),
+      ]);
+    } catch {
+      throw new ConfigPersistenceError();
+    }
+    const activeRow = (rows[0]?.[0] as Row | undefined) ?? null;
     if (!activeRow) {
       const snapshot = builtinSnapshot();
       return { snapshot, versionId: snapshot.versionId };
     }
     const versionId = identifier(activeRow.version_id, 'active version');
-    const versionRow = await firstRow(
-      this.db,
-      `SELECT * FROM config_versions WHERE owner_user_id = ? AND version_id = ?`,
-      [owner, versionId],
-    );
+    const versionRows = rows[1] ?? [];
+    const versionRow = versionRows.length === 1 ? (versionRows[0] as Row) : null;
     if (!versionRow) throw new ConfigPersistenceError();
     return { snapshot: snapshotFromRow(versionRow), versionId };
   }

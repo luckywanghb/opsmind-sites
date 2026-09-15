@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { getPlatformProxy } from 'wrangler';
-import type { D1Database } from '@cloudflare/workers-types';
+import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 
 import {
   ModelInvocationError,
@@ -15,10 +15,12 @@ import {
   D1ConfigRepository,
   D1FeedbackRepository,
   ConfigValidationError,
+  ConfigPersistenceError,
   ConfigRevisionConflictError,
   ConfigVersionNotFoundError,
 } from '../../lib/server/config';
 import { parseConfigPreviewRequest } from '../../lib/server/config/api';
+import { canonicalDraftContent } from '../../lib/server/config/validation';
 import {
   BUILTIN_CONFIG_VERSION_ID,
   BUILTIN_CONFIG_VERSION_IDS,
@@ -111,6 +113,146 @@ void test('shared builtin bump keeps builtin-v1 readable and restorable', async 
     );
     assert.equal(restored.active.restoredFromVersionId, LEGACY_BUILTIN_CONFIG_VERSION_ID);
     assert.deepEqual(restored.active.prompts, legacy?.prompts);
+  });
+});
+
+void test('persisted seven-prompt config records remain readable after SOP prompt evolution', async () => {
+  await withD1(async (db) => {
+    const owner = 'legacy-prompt-owner';
+    const current = builtinSnapshot();
+    const legacyPrompts = { ...current.prompts } as Partial<typeof current.prompts>;
+    delete legacyPrompts.SOP_STEP_DECISION;
+    const legacyContent = {
+      knowledgeDocuments: current.knowledgeDocuments,
+      prompts: legacyPrompts,
+      routes: current.routes,
+    };
+    assert.throws(() => canonicalDraftContent(legacyContent), ConfigValidationError);
+    const timestamp = '2026-09-10T00:00:00.000Z';
+    await db.prepare(
+      `INSERT INTO config_drafts (owner_user_id, revision, draft_json, updated_at) VALUES (?, ?, ?, ?)`,
+    ).bind(owner, 0, JSON.stringify(legacyContent), timestamp).run();
+
+    const legacySnapshot = {
+      ...current,
+      versionId: 'legacy-version',
+      snapshotId: 'legacy-snapshot',
+      createdAt: timestamp,
+      publishedAt: timestamp,
+      prompts: legacyPrompts,
+    };
+    await db.prepare(
+      `INSERT INTO config_versions (version_id, owner_user_id, snapshot_id, schema_version, snapshot_json, created_at, published_at, restored_from_version_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind('legacy-version', owner, 'legacy-snapshot', 1, JSON.stringify(legacySnapshot), timestamp, timestamp, null).run();
+    await db.prepare(
+      `INSERT INTO config_active (owner_user_id, version_id, updated_at) VALUES (?, ?, ?)`,
+    ).bind(owner, 'legacy-version', timestamp).run();
+
+    const legacyPreview = {
+      ...legacySnapshot,
+      versionId: 'legacy-preview',
+      snapshotId: 'legacy-preview',
+      createdAt: '2026-09-10T00:01:00.000Z',
+    };
+    await db.prepare(
+      `INSERT INTO config_preview_snapshots (preview_id, owner_user_id, snapshot_id, snapshot_json, draft_revision, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).bind('legacy-preview', owner, 'legacy-preview', JSON.stringify(legacyPreview), 0, legacyPreview.createdAt).run();
+
+    const config = new D1ConfigRepository(db);
+    const result = await config.read(owner);
+    assert.equal(result.active.versionId, 'legacy-version');
+    assert.equal(result.draft.prompts.SOP_STEP_DECISION, current.prompts.SOP_STEP_DECISION);
+    assert.deepEqual(result.draft.prompts, current.prompts);
+    assert.deepEqual((await config.getVersion(owner, 'legacy-version'))?.prompts, current.prompts);
+    assert.deepEqual((await config.getVersion(owner, 'legacy-preview'))?.prompts, current.prompts);
+  });
+});
+
+void test('persisted config records with an unknown missing prompt remain rejected', async () => {
+  await withD1(async (db) => {
+    const owner = 'invalid-prompt-owner';
+    const current = builtinSnapshot();
+    const invalidPrompts = { ...current.prompts } as Partial<typeof current.prompts>;
+    delete invalidPrompts.RESPONSE_GENERATION;
+    await db.prepare(
+      `INSERT INTO config_drafts (owner_user_id, revision, draft_json, updated_at) VALUES (?, ?, ?, ?)`,
+    ).bind(owner, 0, JSON.stringify({
+      knowledgeDocuments: current.knowledgeDocuments,
+      prompts: invalidPrompts,
+      routes: current.routes,
+    }), '2026-09-10T00:00:00.000Z').run();
+
+    await assert.rejects(
+      new D1ConfigRepository(db).read(owner),
+      (error: unknown) => error instanceof ConfigPersistenceError && error.code === 'CONFIG_PERSISTENCE_UNAVAILABLE',
+    );
+  });
+});
+
+void test('active configuration pointer and snapshot are read in one D1 batch', async () => {
+  await withD1(async (db) => {
+    const owner = 'config-read-batch-owner';
+    const config = new D1ConfigRepository(db);
+    await config.saveDraft(owner, draftInput(0, 'batch-read'));
+    const published = await config.publish(owner, 1);
+
+    let batchCount = 0;
+    const originalBatch = db.batch.bind(db);
+    const observedDb = new Proxy(db, {
+      get(target, property, receiver) {
+        if (property === 'batch') {
+          return (statements: D1PreparedStatement[]) => {
+            batchCount += 1;
+            return originalBatch(statements);
+          };
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    }) as D1Database;
+
+    const active = await new D1ConfigRepository(observedDb).getActiveSnapshot(owner);
+    assert.equal(active.versionId, published.active.versionId);
+    assert.equal(batchCount, 1);
+  });
+});
+
+void test('active configuration read stays a valid pointer/snapshot pair across publish interleaving', async () => {
+  await withD1(async (db) => {
+    const owner = 'config-publish-read-interleave-owner';
+    const config = new D1ConfigRepository(db);
+    await config.saveDraft(owner, draftInput(0, 'first-publish'));
+    const first = await config.publish(owner, 1);
+    await config.saveDraft(owner, draftInput(2, 'second-publish'));
+
+    // This is the legacy split-read interleave: capture the pointer, publish
+    // a new immutable version, then read the captured version. It returns a
+    // valid old snapshot while the active pointer has already advanced.
+    const pointerBeforePublish = await db
+      .prepare('SELECT version_id FROM config_active WHERE owner_user_id = ?')
+      .bind(owner)
+      .first<{ version_id: string }>();
+    assert.equal(pointerBeforePublish?.version_id, first.active.versionId);
+    const second = await config.publish(owner, 3);
+    const legacyVersionRead = await db
+      .prepare('SELECT version_id, snapshot_json FROM config_versions WHERE owner_user_id = ? AND version_id = ?')
+      .bind(owner, pointerBeforePublish?.version_id)
+      .first<{ version_id: string; snapshot_json: string }>();
+    const currentPointer = await db
+      .prepare('SELECT version_id FROM config_active WHERE owner_user_id = ?')
+      .bind(owner)
+      .first<{ version_id: string }>();
+    assert.equal(legacyVersionRead?.version_id, pointerBeforePublish?.version_id);
+    assert.notEqual(currentPointer?.version_id, legacyVersionRead?.version_id);
+
+    // The repository's read is one D1 batch containing the pointer and its
+    // JOINed version row. After the same interleave it returns the committed
+    // current pair, with no pointer/version mismatch.
+    const active = await new D1ConfigRepository(db).getActiveSnapshot(owner);
+    assert.equal(active.versionId, second.active.versionId);
+    assert.equal(active.snapshotId, active.versionId);
+    assert.equal(currentPointer?.version_id, active.versionId);
   });
 });
 

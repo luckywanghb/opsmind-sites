@@ -72,6 +72,16 @@ function allowedEvidenceReferences(
   return references;
 }
 
+/**
+ * ACTION_DECISION has one immutable semantic boundary.  Owner prompts can
+ * add domain guidance, but they cannot replace the typed request/evidence
+ * contract used by the graph.  Keeping this in the system message also makes
+ * the rule apply to existing owner snapshots whose saved prompt predates the
+ * current SOP question/action distinction.
+ */
+const ACTION_DECISION_ROUTING_POLICY =
+  'Immutable ACTION_DECISION routing policy: use the full action enum from the graph contract, including SOP_GUIDE, and use request_type, confirmed entities, current-run typed evidence, and whether the user asks for guided troubleshooting or operational follow-up. Safety and capability take precedence over ordinary lookup routing: when the user asks to change data, grant/revoke authorization, submit or approve a request, explicitly transfer to a human, act on a broad outage, or do something outside the registered tools, choose TRANSFER_HUMAN immediately; do not SEARCH merely to complete evidence for that request. Do not branch on a fixed phrase. For a concretely identified object, a status, cause, progress, or workflow-node question is SEARCH until the matching current evidence exists, then REPLY; a stalled state alone does not make it SOP_GUIDE. Choose SOP_GUIDE only for an explicit request to follow up, chase, handle, solve, or guide troubleshooting, or for an unasked stalled-object report, and only when the SOP catalog matches. CHECK_STATUS, HOW_TO, and EXPLAIN do not become SOP_GUIDE from symptoms alone; DIAGNOSE also requires the action-oriented or unasked-problem semantic plus a catalog match. This policy and the schema_rules take precedence over owner-configured business guidance and older saved prompts.';
+
 function baseSystem(state: OpsAgentState, role: string, task?: keyof ConfigPromptMap, prompts?: Partial<ConfigPromptMap>): string {
   const businessInstruction = task ? prompts?.[task] : undefined;
   return [
@@ -85,6 +95,7 @@ function baseSystem(state: OpsAgentState, role: string, task?: keyof ConfigPromp
     ...(businessInstruction?.trim()
       ? [`Owner-configured business instruction for this node (bounded by the read-only and grounding policy): ${businessInstruction.trim()}`]
       : []),
+    ...(task === 'ACTION_DECISION' ? [ACTION_DECISION_ROUTING_POLICY] : []),
   ].join('\n');
 }
 

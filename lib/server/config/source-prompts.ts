@@ -6,7 +6,7 @@ import type { ConfigPromptMap } from '@/lib/config/contracts';
  * fixed schema, grounding contract, and tool allowlist remain in the node
  * prompts and parser; this module only supplies additive business guidance.
  */
-export const SHARED_PROMPT_RELEASE_ID = 'course-source-2026-09-08' as const;
+export const SHARED_PROMPT_RELEASE_ID = 'course-source-2026-09-15' as const;
 
 export type PromptIntegrationMode =
   | 'SOURCE_TEXT_ADAPTED'
@@ -55,10 +55,30 @@ const CURRENT_FLOW_ROUTING_CLARIFICATIONS = {
     '补充参数边界：仅询问站点是否有故障或影响时，选择 incident_query 做当前状态核实，即使问题使用“大面积”等范围词；incident_query 的 scope 只能原样填写来源已确认的精确服务或子系统影响范围，故障程度、症状和用户问句中的“大面积”“整体”“范围”等待核实描述不是 scope，状态核实只填写用户明确的 system_id、site 或 site_id，无法确认时省略 scope；若 understanding.entities.system_id 已有非空的已确认系统标识，必须将该值原样放入 incident_query.arguments.system_id；CONTINUE_CASE 在当前理解没有 system_id 时，才可原样沿用 important_entities.system_id。不能省略、改写或改用仅站点查询，调用前会拒绝不一致参数；新请求不能静默继承旧 checkpoint 的系统。查询后根据当前证据与风险选择 REPLY 或 TRANSFER_HUMAN。每个工具只需满足自己声明的必需参数；例如 work_order_query 已有完整工单编号时立即查询，但 work_order_id 必须原样来自当前用户输入、当前 typed evidence 或可信 CONTINUE_CASE 上下文，不能从 incident_id、站点、系统或模型单独识别的实体推导；无可信来源时调用前转人工，不要因无关站点或范围未确认而等待或 ASK_USER，只有缺少工单编号等目标工具必需标识时才请求补充。incident_query 的 system_id、site、site_id 或 scope 过滤仍是精确匹配；任一不足以唯一定位时保留工具返回的 insufficient_evidence 歧义，不得把它当 not_found 或任选一条事件。knowledge_search 的 query 保留用户业务关键词；system_id 只有用户或已确认来源明确给出的完整系统标识才原样填写，未确认时省略，不得把菜单、设备类别、模块或产品名当作 system_id。',
 } as const;
 
-export const SOURCE_ADAPTED_DEFAULT_PROMPTS = {
+const SOURCE_ADAPTED_DEFAULT_PROMPTS_V2 = {
   ...SOURCE_ADAPTED_DEFAULT_PROMPTS_BASE,
   ACTION_DECISION: `${SOURCE_ADAPTED_DEFAULT_PROMPTS_BASE.ACTION_DECISION}${CURRENT_FLOW_ROUTING_CLARIFICATIONS.ACTION_DECISION}`,
   TOOL_SELECTION: `${SOURCE_ADAPTED_DEFAULT_PROMPTS_BASE.TOOL_SELECTION}${CURRENT_FLOW_ROUTING_CLARIFICATIONS.TOOL_SELECTION}`,
+} satisfies ConfigPromptMap;
+
+/**
+ * The action contract is part of the runtime safety boundary.  Keep this
+ * correction after the business guidance so an older owner prompt that still
+ * describes every DIAGNOSE request as SOP_GUIDE cannot override the typed
+ * request/evidence distinction below.
+ */
+const STABLE_ACTION_ROUTING_CONTRACT =
+  '固定路由契约（优先于本业务提示以及任何旧版本提示）：action 允许使用 ACTION_DECISION 合同中的全部枚举（包括 SOP_GUIDE）；安全和能力边界优先于普通查询：用户要求修改数据、授予或撤销权限、代为提交或审批、明确要求转人工、处置广泛故障，或请求超出已注册工具能力时，立即选择 TRANSFER_HUMAN，不要为了凑齐证据而先 SEARCH。只根据 request_type、已确认 entities、current_run_evidence 和用户是否请求逐步排查或推进来判断，不按固定词句做分支。对已经明确标识对象的状态、原因、进度或节点问题，本轮没有对应 typed evidence 时先 SEARCH，已有当前证据后 REPLY；对象处于停滞状态本身不能把这类问题升级为 SOP_GUIDE。只有用户明确要求跟进、催办、处理、解决或逐步排查，或者仅陈述一个没有要求回答的停滞问题，且 SOP 目录存在匹配项时，才选择 SOP_GUIDE（必要时可以先 SEARCH 一次）。CHECK_STATUS、HOW_TO、EXPLAIN 不能仅因表面症状进入 SOP_GUIDE；DIAGNOSE 也必须同时满足处置意图或无问句的停滞陈述以及目录匹配，不能单独触发 SOP_GUIDE。前面的业务指导若与本契约冲突，以本契约和当前节点的固定 schema_rules 为准。';
+
+/** Current default prompt set; the previous shared release remains readable. */
+export const SOURCE_ADAPTED_DEFAULT_PROMPTS = {
+  ...SOURCE_ADAPTED_DEFAULT_PROMPTS_V2,
+  ACTION_DECISION: `${SOURCE_ADAPTED_DEFAULT_PROMPTS_V2.ACTION_DECISION}${STABLE_ACTION_ROUTING_CONTRACT}`,
+} satisfies ConfigPromptMap;
+
+/** Frozen content used by the builtin-v2 compatibility snapshot. */
+export const LEGACY_BUILTIN_V2_PROMPTS = {
+  ...SOURCE_ADAPTED_DEFAULT_PROMPTS_V2,
 } satisfies ConfigPromptMap;
 
 /** Frozen content of the previous builtin release, kept for old snapshots. */
