@@ -157,8 +157,27 @@ export function errorInfo(error: unknown, requestId: string): { status: number; 
   return { status, body: { error: { code, message, request_id: requestId, ...(runId ? { run_id: runId } : {}) } } };
 }
 
+/**
+ * Emit a sanitized, single-line error record into the worker log pipeline so
+ * a production failure can be traced by request ID. Only the public error
+ * code, HTTP status and run correlation are logged; provider messages and
+ * other free-form error text must never reach logs unredacted.
+ */
+export function logApiFailure(requestId: string, error: unknown, status: number): void {
+  if (status < 500) return;
+  const candidate = error as { code?: unknown; runId?: unknown };
+  console.error(JSON.stringify({
+    opsmind_event: 'api_failure',
+    request_id: requestId,
+    status,
+    code: typeof candidate.code === 'string' ? candidate.code : 'INTERNAL_SERVER_ERROR',
+    ...(typeof candidate.runId === 'string' ? { run_id: candidate.runId } : {}),
+  }));
+}
+
 export function errorResponse(error: unknown, requestId: string): Response {
   const { status, body } = errorInfo(error, requestId);
+  logApiFailure(requestId, error, status);
   return jsonResponse(body, status, requestId);
 }
 

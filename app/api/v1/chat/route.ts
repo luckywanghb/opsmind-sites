@@ -1,6 +1,7 @@
 import {
   errorInfo,
   errorResponse,
+  logApiFailure,
   newRequestId,
   newRunId,
   newThreadId,
@@ -8,6 +9,7 @@ import {
   successResponse,
 } from '@/lib/server/api';
 import { requireOwner } from '@/lib/server/auth';
+import { resolveActiveSnapshotOrFallback } from '@/lib/server/config/active-snapshot';
 import { buildSiteRuntime, executeChat } from '@/lib/server/runtime';
 import { siteEnvironment, siteRepositories } from '@/lib/server/site-bindings';
 import { noStore } from '../_response';
@@ -27,7 +29,7 @@ export async function POST(request: Request): Promise<Response> {
     const environment = siteEnvironment();
     const repositories = siteRepositories();
     const configuration = repositories.config
-      ? await repositories.config.getActiveSnapshot(owner.userId)
+      ? await resolveActiveSnapshotOrFallback(repositories.config, owner.userId, requestId)
       : undefined;
     const runId = input.runId ?? newRunId();
     if (!wantsEventStream(request)) {
@@ -75,7 +77,9 @@ export async function POST(request: Request): Promise<Response> {
             );
             send('result', result);
           } catch (error) {
-            send('error', errorInfo(error, requestId).body);
+            const info = errorInfo(error, requestId);
+            logApiFailure(requestId, error, info.status);
+            send('error', info.body);
           } finally {
             controller.close();
           }

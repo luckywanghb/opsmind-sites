@@ -44,12 +44,12 @@ const statusLabels: Record<string, string> = {
   ACTIVE: '进行中',
   WAITING_USER: '待补充',
   RESOLVED: '已解决',
-  TRANSFERRED: '已转人工',
+  TRANSFERRED: '需人工处理',
   CLOSED: '已关闭',
   active: '进行中',
   waiting_user: '待补充',
   resolved: '已解决',
-  transferred: '已转人工',
+  transferred: '需人工处理',
   closed: '已关闭',
 };
 

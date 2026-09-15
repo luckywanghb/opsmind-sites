@@ -66,7 +66,7 @@ const statusLabels: Record<string, string> = {
   FAILED: '失败',
   decision_ready: '已完成决策',
   waiting_user: '等待补充',
-  transferred: '已转人工',
+  transferred: '需人工处理',
   closed: '已关闭',
 };
 
