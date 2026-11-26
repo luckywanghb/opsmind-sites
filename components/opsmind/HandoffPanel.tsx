@@ -23,10 +23,7 @@ import {
   handoffToMarkdown,
   handoffToPlainText,
 } from '@/lib/agent/handoff/render';
-import {
-  type UiHandoffDocument,
-  updateHandoffSupplement,
-} from '@/lib/ui-api';
+import { type UiHandoffDocument, updateHandoffSupplement } from '@/lib/ui-api';
 
 const FACT_SOURCE_LABELS: Record<string, string> = {
   SYSTEM_EVIDENCE: '系统证据',
@@ -41,12 +38,20 @@ const OUTCOME_LABELS: Record<string, string> = {
   UNABLE: '无法执行',
 };
 
-function factSourceNote(fact: UiHandoffDocument['confirmedFacts'][number]): string {
+function factSourceNote(
+  fact: UiHandoffDocument['confirmedFacts'][number],
+): string {
   const parts: string[] = [];
   if (fact.evidenceId) parts.push(`证据 ${fact.evidenceId}`);
   if (fact.runId) parts.push(`Run ${fact.runId}`);
   if (fact.stepIndex !== null) parts.push(`排查步骤 ${fact.stepIndex}`);
   return parts.join(' · ');
+}
+
+function factSourceTone(source: string): string {
+  if (source === 'SYSTEM_EVIDENCE') return 'is-system';
+  if (source === 'USER_OBSERVATION') return 'is-user';
+  return 'is-unverified';
 }
 
 function downloadMarkdown(handoff: UiHandoffDocument): void {
@@ -72,23 +77,28 @@ export function HandoffPanel({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [impactScope, setImpactScope] = useState(handoff.userSupplement?.impactScope ?? '');
+  const [impactScope, setImpactScope] = useState(
+    handoff.userSupplement?.impactScope ?? '',
+  );
   const [contact, setContact] = useState(handoff.userSupplement?.contact ?? '');
-  const [expectedBy, setExpectedBy] = useState(handoff.userSupplement?.expectedBy ?? '');
+  const [expectedBy, setExpectedBy] = useState(
+    handoff.userSupplement?.expectedBy ?? '',
+  );
   const [notes, setNotes] = useState(handoff.userSupplement?.notes ?? '');
 
   const plainText = useMemo(() => handoffToPlainText(handoff), [handoff]);
   const hasSupplement = Boolean(
     handoff.userSupplement &&
-      (handoff.userSupplement.impactScope ||
-        handoff.userSupplement.contact ||
-        handoff.userSupplement.expectedBy ||
-        handoff.userSupplement.notes),
+    (handoff.userSupplement.impactScope ||
+      handoff.userSupplement.contact ||
+      handoff.userSupplement.expectedBy ||
+      handoff.userSupplement.notes),
   );
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(plainText);
+      setError(null);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -122,24 +132,41 @@ export function HandoffPanel({
   return (
     <aside className="opsmind-handoffcard" aria-label="交接材料">
       <div className="opsmind-handoffcard__head">
-        <span className="opsmind-handoffcard__badge">已生成交接材料</span>
-        <strong>结构化交接</strong>
-        <span className="opsmind-handoffcard__meta">
-          {handoff.createdAt.slice(0, 16).replace('T', ' ')} · Run {handoff.runId}
-        </span>
-        <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>
-          {copied ? <Check aria-hidden="true" /> : <ClipboardCopy aria-hidden="true" />}
-          {copied ? '已复制' : '复制'}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => downloadMarkdown(handoff)}
-        >
-          <Download aria-hidden="true" />
-          导出 Markdown
-        </Button>
+        <div className="opsmind-handoffcard__title-group">
+          <span className="opsmind-handoffcard__badge">已生成交接材料</span>
+          <strong>结构化交接</strong>
+          <span
+            className="opsmind-handoffcard__meta"
+            title={`Run ${handoff.runId}`}
+          >
+            {handoff.createdAt.slice(0, 16).replace('T', ' ')} · Run{' '}
+            {handoff.runId.slice(0, 12)}…
+          </span>
+        </div>
+        <div className="opsmind-handoffcard__head-actions">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void copy()}
+          >
+            {copied ? (
+              <Check aria-hidden="true" />
+            ) : (
+              <ClipboardCopy aria-hidden="true" />
+            )}
+            {copied ? '已复制' : '复制'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => downloadMarkdown(handoff)}
+          >
+            <Download aria-hidden="true" />
+            导出 Markdown
+          </Button>
+        </div>
       </div>
       <p className="opsmind-handoffcard__honesty">
         材料已生成并保存在本会话中；未对接外部工单渠道，尚未提交给任何系统。问题也未被标记为已解决。
@@ -161,8 +188,12 @@ export function HandoffPanel({
           <ul>
             {handoff.confirmedFacts.map((fact, index) => (
               <li key={`fact-${index}`}>
-                <span className="opsmind-handoffcard__statement">{fact.statement}</span>
-                <span className="opsmind-handoffcard__source">
+                <span className="opsmind-handoffcard__statement">
+                  {fact.statement}
+                </span>
+                <span
+                  className={`opsmind-handoffcard__source ${factSourceTone(fact.source)}`}
+                >
                   {FACT_SOURCE_LABELS[fact.source] ?? fact.source}
                   {fact.source === 'USER_OBSERVATION' ? '（未经系统验证）' : ''}
                   {factSourceNote(fact) ? ` · ${factSourceNote(fact)}` : ''}
@@ -189,7 +220,8 @@ export function HandoffPanel({
                 </span>
                 {step.observationText && (
                   <span className="opsmind-handoffcard__source">
-                    你的反馈：「{step.observationText}」（用户观察，未经系统验证）
+                    你的反馈：「{step.observationText}
+                    」（用户观察，未经系统验证）
                   </span>
                 )}
               </li>
@@ -273,11 +305,24 @@ export function HandoffPanel({
               />
             </label>
             <div className="opsmind-handoffcard__supplement-actions">
-              <Button type="button" size="sm" onClick={() => void saveSupplement()} disabled={saving}>
-                {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void saveSupplement()}
+                disabled={saving}
+              >
+                {saving ? (
+                  <LoaderCircle className="animate-spin" aria-hidden="true" />
+                ) : null}
                 保存补充
               </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)} disabled={saving}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setEditing(false)}
+                disabled={saving}
+              >
                 取消
               </Button>
             </div>
@@ -286,22 +331,37 @@ export function HandoffPanel({
           <div>
             {hasSupplement ? (
               <ul>
-                {handoff.userSupplement?.impactScope && <li>影响范围：{handoff.userSupplement.impactScope}</li>}
-                {handoff.userSupplement?.contact && <li>联系方式：{handoff.userSupplement.contact}</li>}
-                {handoff.userSupplement?.expectedBy && <li>期望时限：{handoff.userSupplement.expectedBy}</li>}
-                {handoff.userSupplement?.notes && <li>备注：{handoff.userSupplement.notes}</li>}
+                {handoff.userSupplement?.impactScope && (
+                  <li>影响范围：{handoff.userSupplement.impactScope}</li>
+                )}
+                {handoff.userSupplement?.contact && (
+                  <li>联系方式：{handoff.userSupplement.contact}</li>
+                )}
+                {handoff.userSupplement?.expectedBy && (
+                  <li>期望时限：{handoff.userSupplement.expectedBy}</li>
+                )}
+                {handoff.userSupplement?.notes && (
+                  <li>备注：{handoff.userSupplement.notes}</li>
+                )}
               </ul>
             ) : (
               <p>还没有补充；点击「补充」添加影响范围、联系方式或期望时限。</p>
             )}
-            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(true)}>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setEditing(true)}
+            >
               <PencilLine aria-hidden="true" />
               补充
             </Button>
           </div>
         )}
         {error && (
-          <p className="opsmind-handoffcard__error" role="alert">{error}</p>
+          <p className="opsmind-handoffcard__error" role="alert">
+            {error}
+          </p>
         )}
       </section>
     </aside>

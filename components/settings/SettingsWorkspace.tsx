@@ -2380,12 +2380,27 @@ export function SettingsWorkspace() {
               <h2>{sectionItems.find((item) => item.id === section)?.label}</h2>
               <p>配置修改先保存为草稿，发布后对后续运行生效。</p>
             </div>
-            <div className="settings-main__state">
-              <span
-                className={`settings-state-dot ${dirty ? 'is-dirty' : 'is-clean'}`}
-              />
-              <strong>{dirty ? '有未保存修改' : '草稿已同步'}</strong>
-              <small>{draft ? `revision ${draft.revision}` : '等待配置'}</small>
+            <div className="settings-main__status-group">
+              <div
+                className={`settings-main__state ${dirty ? 'is-dirty' : 'is-clean'}`}
+              >
+                <span
+                  className={`settings-state-dot ${dirty ? 'is-dirty' : 'is-clean'}`}
+                />
+                <strong>{dirty ? '有未保存修改' : '草稿已同步'}</strong>
+                <small>
+                  {draft ? `草稿 revision ${draft.revision}` : '等待配置'}
+                </small>
+              </div>
+              {config?.active && (
+                <div className="settings-main__active-pill">
+                  <span className="settings-active-dot" aria-hidden="true" />
+                  <strong>当前生效</strong>
+                  <small title={config.active.versionId}>
+                    {config.active.versionId.slice(0, 14)}…
+                  </small>
+                </div>
+              )}
             </div>
           </div>
           <NoticeBanner notice={notice} />

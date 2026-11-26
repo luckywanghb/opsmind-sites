@@ -22,6 +22,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarSeparator,
+  useSidebar,
 } from '@/components/ui/sidebar';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -140,6 +141,7 @@ export function ConversationSidebar({
   onNew,
   onRetry,
 }: ConversationSidebarProps) {
+  const { isMobile, setOpenMobile } = useSidebar();
   const query = search.trim().toLocaleLowerCase();
   const visibleThreads = query
     ? threads.filter((thread) =>
@@ -148,6 +150,16 @@ export function ConversationSidebar({
           .includes(query),
       )
     : threads;
+
+  const handleNew = () => {
+    onNew();
+    if (isMobile) setOpenMobile(false);
+  };
+
+  const handleSelect = (threadId: string) => {
+    onSelect(threadId);
+    if (isMobile) setOpenMobile(false);
+  };
 
   return (
     <Sidebar
@@ -171,7 +183,7 @@ export function ConversationSidebar({
           type="button"
           size="lg"
           className="opsmind-new-button"
-          onClick={onNew}
+          onClick={handleNew}
         >
           <FilePlus2 aria-hidden="true" />
           新建对话
@@ -223,8 +235,9 @@ export function ConversationSidebar({
                     <SidebarMenuButton
                       type="button"
                       isActive={activeThreadId === thread.threadId}
-                      onClick={() => onSelect(thread.threadId)}
+                      onClick={() => handleSelect(thread.threadId)}
                       className="opsmind-thread-button"
+                      title={thread.originalQuery.trim() || '未命名会话'}
                       aria-label={`打开会话：${threadTitle(thread)}`}
                     >
                       <span

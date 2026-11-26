@@ -8,7 +8,13 @@
  * 推进判断仍由真实模型决策 + 代码状态机完成。
  */
 
-import { Check, CirclePause, CirclePlay, ClipboardList, LoaderCircle } from 'lucide-react';
+import {
+  Check,
+  CirclePause,
+  CirclePlay,
+  ClipboardList,
+  LoaderCircle,
+} from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -18,11 +24,7 @@ import {
 } from '@/lib/ui-api';
 import { cn } from '@/lib/utils';
 
-const TERMINAL_STATUSES = new Set([
-  'RESOLVED',
-  'EXITED_UNRESOLVED',
-  'ABORTED',
-]);
+const TERMINAL_STATUSES = new Set(['RESOLVED', 'EXITED_UNRESOLVED', 'ABORTED']);
 
 function statusClass(status: string): string {
   switch (status) {
@@ -49,8 +51,7 @@ export function SopPanel({
 }) {
   const terminal = TERMINAL_STATUSES.has(session.status);
   const step = session.currentStep;
-  const statusLabel =
-    SOP_STATUS_LABELS[session.status] ?? session.status;
+  const statusLabel = SOP_STATUS_LABELS[session.status] ?? session.status;
 
   // MVP2.1: 未解决结束时允许一键请求生成交接材料（其余终态只读）。
   const canRequestHandoff = session.status === 'EXITED_UNRESOLVED';
@@ -61,7 +62,14 @@ export function SopPanel({
 
   if (terminal) {
     return (
-      <aside className={cn('opsmind-sop', 'opsmind-sop--terminal', statusClass(session.status))} aria-label="排查会话状态">
+      <aside
+        className={cn(
+          'opsmind-sop',
+          'opsmind-sop--terminal',
+          statusClass(session.status),
+        )}
+        aria-label="排查会话状态"
+      >
         <div className="opsmind-sop__head">
           <span className="opsmind-sop__badge">{statusLabel}</span>
           <strong>{session.title}</strong>
@@ -103,7 +111,10 @@ export function SopPanel({
   }
 
   return (
-    <aside className={cn('opsmind-sop', statusClass(session.status))} aria-label="分步排查">
+    <aside
+      className={cn('opsmind-sop', statusClass(session.status))}
+      aria-label="分步排查"
+    >
       <div className="opsmind-sop__head">
         <span className="opsmind-sop__badge">{statusLabel}</span>
         <strong>{session.title}</strong>
@@ -140,22 +151,34 @@ export function SopPanel({
       </div>
 
       {session.status === 'PAUSED' ? (
-        <p className="opsmind-sop__note">排查已暂停，记录保留；点击「继续排查」回到当前步骤。</p>
+        <p className="opsmind-sop__note">
+          排查已暂停，记录保留；点击「继续排查」回到当前步骤。
+        </p>
       ) : step ? (
         <div className="opsmind-sop__step">
-          <p className="opsmind-sop__step-meta">
-            步骤 {step.index}/{step.total} · {step.title}
-          </p>
+          <div className="opsmind-sop__step-header">
+            <p className="opsmind-sop__step-meta">
+              步骤 {step.index}/{step.total} · {step.title}
+            </p>
+            <div className="opsmind-sop__progress" aria-hidden="true">
+              <span
+                style={{
+                  width: `${Math.min(100, Math.max(8, Math.round((step.index / Math.max(1, step.total)) * 100)))}%`,
+                }}
+              />
+            </div>
+          </div>
           <p className="opsmind-sop__step-instruction">{step.instruction}</p>
           <p className="opsmind-sop__step-expected">
-            <Check className="size-3.5" aria-hidden="true" />
-            预期观察：{step.expectedObservation}
+            <Check className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>预期观察：{step.expectedObservation}</span>
           </p>
           <div className="opsmind-sop__actions">
             <Button
               type="button"
               size="sm"
               variant="secondary"
+              className="opsmind-sop__action opsmind-sop__action--done"
               disabled={sending}
               onClick={() => send(`这一步已完成：${step.title}`)}
             >
@@ -165,6 +188,7 @@ export function SopPanel({
               type="button"
               size="sm"
               variant="secondary"
+              className="opsmind-sop__action opsmind-sop__action--issue"
               disabled={sending}
               onClick={() => send(`执行后问题仍然存在：${step.title}`)}
             >
@@ -174,6 +198,7 @@ export function SopPanel({
               type="button"
               size="sm"
               variant="outline"
+              className="opsmind-sop__action opsmind-sop__action--unable"
               disabled={sending}
               onClick={() => send(`这一步我无法操作：${step.title}`)}
             >
@@ -185,7 +210,9 @@ export function SopPanel({
           </p>
         </div>
       ) : (
-        <p className="opsmind-sop__note">当前步骤暂时无法呈现，请直接在下方描述你的问题。</p>
+        <p className="opsmind-sop__note">
+          当前步骤暂时无法呈现，请直接在下方描述你的问题。
+        </p>
       )}
     </aside>
   );

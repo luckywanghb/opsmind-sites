@@ -161,58 +161,77 @@ function InspectorStatus({
 
 function TraceSection({ trace }: { trace: UiTraceEntry[] }) {
   return (
-    <section
-      className="opsmind-inspector__section"
-      aria-labelledby="trace-title"
+    <details
+      className="opsmind-inspector__section opsmind-inspector__details"
+      open
     >
-      <div className="opsmind-inspector__section-heading">
-        <div>
-          <p className="opsmind-inspector__kicker">EXECUTION</p>
-          <h3 id="trace-title">执行节点</h3>
+      <summary
+        className="opsmind-inspector__section-summary"
+        aria-labelledby="trace-title"
+      >
+        <div className="opsmind-inspector__section-heading">
+          <div>
+            <p className="opsmind-inspector__kicker">EXECUTION</p>
+            <h3 id="trace-title">执行节点</h3>
+          </div>
+          <div className="opsmind-inspector__section-meta">
+            <span className="opsmind-inspector__count">{trace.length}</span>
+            <ChevronDown
+              className="opsmind-inspector__chevron size-4"
+              aria-hidden="true"
+            />
+          </div>
         </div>
-        <span className="opsmind-inspector__count">{trace.length}</span>
-      </div>
-      {trace.length === 0 ? (
-        <div className="opsmind-inspector__empty-line">
-          <Activity className="size-4" aria-hidden="true" />
-          <span>本次运行没有可显示的执行节点。</span>
-        </div>
-      ) : (
-        <ol className="opsmind-trace-list">
-          {trace.map((entry, index) => {
-            const tone = statusTone(entry.status);
-            return (
-              <li className="opsmind-trace-item" key={`${entry.node}-${index}`}>
-                <span
-                  className={cn('opsmind-trace-item__marker', `is-${tone}`)}
+      </summary>
+      <div className="opsmind-inspector__section-content">
+        {trace.length === 0 ? (
+          <div className="opsmind-inspector__empty-line">
+            <Activity className="size-4" aria-hidden="true" />
+            <span>本次运行没有可显示的执行节点。</span>
+          </div>
+        ) : (
+          <ol className="opsmind-trace-list">
+            {trace.map((entry, index) => {
+              const tone = statusTone(entry.status);
+              return (
+                <li
+                  className="opsmind-trace-item"
+                  key={`${entry.node}-${index}`}
                 >
-                  {index + 1}
-                </span>
-                <div className="opsmind-trace-item__body">
-                  <div className="opsmind-trace-item__title">
-                    <strong>
-                      {nodeLabels[entry.node] ??
-                        taskLabels[entry.task] ??
-                        entry.task}
-                    </strong>
-                    <span
-                      className={cn('opsmind-trace-item__status', `is-${tone}`)}
-                    >
-                      {statusLabels[entry.status] ?? entry.status}
-                    </span>
+                  <span
+                    className={cn('opsmind-trace-item__marker', `is-${tone}`)}
+                  >
+                    {index + 1}
+                  </span>
+                  <div className="opsmind-trace-item__body">
+                    <div className="opsmind-trace-item__title">
+                      <strong>
+                        {nodeLabels[entry.node] ??
+                          taskLabels[entry.task] ??
+                          entry.task}
+                      </strong>
+                      <span
+                        className={cn(
+                          'opsmind-trace-item__status',
+                          `is-${tone}`,
+                        )}
+                      >
+                        {statusLabels[entry.status] ?? entry.status}
+                      </span>
+                    </div>
+                    <p>{entry.summary || '没有附加说明。'}</p>
+                    <div className="opsmind-trace-item__meta">
+                      <code>{entry.node}</code>
+                      <span>{entry.profile.toLowerCase()}</span>
+                    </div>
                   </div>
-                  <p>{entry.summary || '没有附加说明。'}</p>
-                  <div className="opsmind-trace-item__meta">
-                    <code>{entry.node}</code>
-                    <span>{entry.profile.toLowerCase()}</span>
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-    </section>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -224,95 +243,121 @@ function UnderstandingSection({
   if (!understanding) return null;
   const entities = Object.entries(understanding.entities);
   return (
-    <section
-      className="opsmind-inspector__section"
-      aria-labelledby="understanding-title"
-    >
-      <div className="opsmind-inspector__section-heading">
-        <div>
-          <p className="opsmind-inspector__kicker">INTERPRETATION</p>
-          <h3 id="understanding-title">请求理解</h3>
-        </div>
-        <ShieldCheck className="size-4 text-blue-600" aria-hidden="true" />
-      </div>
-      <dl className="opsmind-detail-list">
-        <div>
-          <dt>主要意图</dt>
-          <dd>{labelFor(understanding.primaryIntent, intentLabels)}</dd>
-        </div>
-        <div>
-          <dt>请求类型</dt>
-          <dd>{labelFor(understanding.requestType, requestTypeLabels)}</dd>
-        </div>
-        <div>
-          <dt>风险信号</dt>
-          <dd>
-            {understanding.riskSignal === 'NONE'
-              ? '未发现'
-              : understanding.riskSignal}
-          </dd>
-        </div>
-        {understanding.symptom && (
-          <div className="opsmind-detail-list__wide">
-            <dt>现象摘要</dt>
-            <dd>{understanding.symptom}</dd>
+    <details className="opsmind-inspector__section opsmind-inspector__details">
+      <summary
+        className="opsmind-inspector__section-summary"
+        aria-labelledby="understanding-title"
+      >
+        <div className="opsmind-inspector__section-heading">
+          <div>
+            <p className="opsmind-inspector__kicker">INTERPRETATION</p>
+            <h3 id="understanding-title">请求理解</h3>
           </div>
-        )}
-        {understanding.uncertainty && (
-          <div className="opsmind-detail-list__wide">
-            <dt>不确定项</dt>
-            <dd>{understanding.uncertainty}</dd>
+          <div className="opsmind-inspector__section-meta">
+            <ShieldCheck
+              className="opsmind-inspector__accent-icon size-4"
+              aria-hidden="true"
+            />
+            <ChevronDown
+              className="opsmind-inspector__chevron size-4"
+              aria-hidden="true"
+            />
           </div>
-        )}
-        {entities.length > 0 && (
-          <div className="opsmind-detail-list__wide">
-            <dt>识别对象</dt>
-            <dd className="opsmind-entity-list">
-              {entities.map(([key, value]) => (
-                <span key={key}>
-                  <b>{key}</b>
-                  {formatValue(value)}
-                </span>
-              ))}
+        </div>
+      </summary>
+      <div className="opsmind-inspector__section-content">
+        <dl className="opsmind-detail-list">
+          <div>
+            <dt>主要意图</dt>
+            <dd>{labelFor(understanding.primaryIntent, intentLabels)}</dd>
+          </div>
+          <div>
+            <dt>请求类型</dt>
+            <dd>{labelFor(understanding.requestType, requestTypeLabels)}</dd>
+          </div>
+          <div>
+            <dt>风险信号</dt>
+            <dd>
+              {understanding.riskSignal === 'NONE'
+                ? '未发现'
+                : understanding.riskSignal}
             </dd>
           </div>
-        )}
-      </dl>
-    </section>
+          {understanding.symptom && (
+            <div className="opsmind-detail-list__wide">
+              <dt>现象摘要</dt>
+              <dd>{understanding.symptom}</dd>
+            </div>
+          )}
+          {understanding.uncertainty && (
+            <div className="opsmind-detail-list__wide">
+              <dt>不确定项</dt>
+              <dd>{understanding.uncertainty}</dd>
+            </div>
+          )}
+          {entities.length > 0 && (
+            <div className="opsmind-detail-list__wide">
+              <dt>识别对象</dt>
+              <dd className="opsmind-entity-list">
+                {entities.map(([key, value]) => (
+                  <span key={key}>
+                    <b>{key}</b>
+                    {formatValue(value)}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          )}
+        </dl>
+      </div>
+    </details>
   );
 }
 
 function DecisionSection({ decision }: { decision: UiDecision | null }) {
   if (!decision) return null;
   return (
-    <section
-      className="opsmind-inspector__section"
-      aria-labelledby="decision-title"
-    >
-      <div className="opsmind-inspector__section-heading">
-        <div>
-          <p className="opsmind-inspector__kicker">NEXT ACTION</p>
-          <h3 id="decision-title">动作决策</h3>
+    <details className="opsmind-inspector__section opsmind-inspector__details">
+      <summary
+        className="opsmind-inspector__section-summary"
+        aria-labelledby="decision-title"
+      >
+        <div className="opsmind-inspector__section-heading">
+          <div>
+            <p className="opsmind-inspector__kicker">NEXT ACTION</p>
+            <h3 id="decision-title">动作决策</h3>
+          </div>
+          <div className="opsmind-inspector__section-meta">
+            <GitBranch
+              className="opsmind-inspector__accent-icon size-4"
+              aria-hidden="true"
+            />
+            <ChevronDown
+              className="opsmind-inspector__chevron size-4"
+              aria-hidden="true"
+            />
+          </div>
         </div>
-        <GitBranch className="size-4 text-blue-600" aria-hidden="true" />
+      </summary>
+      <div className="opsmind-inspector__section-content">
+        <div className="opsmind-decision-action">
+          <span>下一步</span>
+          <strong>{labelFor(decision.action, actionLabels)}</strong>
+        </div>
+        {decision.goal && (
+          <div className="opsmind-detail-note">
+            <span>目标</span>
+            <p>{decision.goal}</p>
+          </div>
+        )}
+        {decision.rationale && (
+          <div className="opsmind-detail-note">
+            <span>理由</span>
+            <p>{decision.rationale}</p>
+          </div>
+        )}
       </div>
-      <div className="opsmind-decision-action">
-        <span>下一步</span>
-        <strong>{labelFor(decision.action, actionLabels)}</strong>
-      </div>
-      {decision.goal && (
-        <div className="opsmind-detail-note">
-          <span>目标</span>
-          <p>{decision.goal}</p>
-        </div>
-      )}
-      {decision.rationale && (
-        <div className="opsmind-detail-note">
-          <span>理由</span>
-          <p>{decision.rationale}</p>
-        </div>
-      )}
-    </section>
+    </details>
   );
 }
 
@@ -323,46 +368,63 @@ function ConfigurationSection({
 }) {
   if (!configuration) return null;
   return (
-    <section
-      className="opsmind-inspector__section"
-      aria-labelledby="configuration-title"
-    >
-      <div className="opsmind-inspector__section-heading">
-        <div>
-          <p className="opsmind-inspector__kicker">CONFIGURATION</p>
-          <h3 id="configuration-title">运行配置身份</h3>
+    <details className="opsmind-inspector__section opsmind-inspector__details">
+      <summary
+        className="opsmind-inspector__section-summary"
+        aria-labelledby="configuration-title"
+      >
+        <div className="opsmind-inspector__section-heading">
+          <div>
+            <p className="opsmind-inspector__kicker">CONFIGURATION</p>
+            <h3 id="configuration-title">运行配置身份</h3>
+          </div>
+          <div className="opsmind-inspector__section-meta">
+            <ShieldCheck
+              className="opsmind-inspector__accent-icon size-4"
+              aria-hidden="true"
+            />
+            <ChevronDown
+              className="opsmind-inspector__chevron size-4"
+              aria-hidden="true"
+            />
+          </div>
         </div>
-        <ShieldCheck className="size-4 text-blue-600" aria-hidden="true" />
+      </summary>
+      <div className="opsmind-inspector__section-content">
+        <dl className="opsmind-detail-list">
+          <div>
+            <dt>运行类型</dt>
+            <dd>{configuration.preview ? 'preview 试验' : '正常对话'}</dd>
+          </div>
+          {configuration.versionId && (
+            <div>
+              <dt>版本</dt>
+              <dd>
+                <code title={configuration.versionId}>
+                  {configuration.versionId}
+                </code>
+              </dd>
+            </div>
+          )}
+          {configuration.snapshotId && (
+            <div>
+              <dt>Snapshot</dt>
+              <dd>
+                <code title={configuration.snapshotId}>
+                  {configuration.snapshotId}
+                </code>
+              </dd>
+            </div>
+          )}
+          {configuration.draftRevision !== null && (
+            <div>
+              <dt>草稿</dt>
+              <dd>revision {configuration.draftRevision}</dd>
+            </div>
+          )}
+        </dl>
       </div>
-      <dl className="opsmind-detail-list">
-        <div>
-          <dt>运行类型</dt>
-          <dd>{configuration.preview ? 'preview 试验' : '正常对话'}</dd>
-        </div>
-        {configuration.versionId && (
-          <div>
-            <dt>版本</dt>
-            <dd>
-              <code>{configuration.versionId}</code>
-            </dd>
-          </div>
-        )}
-        {configuration.snapshotId && (
-          <div>
-            <dt>Snapshot</dt>
-            <dd>
-              <code>{configuration.snapshotId}</code>
-            </dd>
-          </div>
-        )}
-        {configuration.draftRevision !== null && (
-          <div>
-            <dt>草稿</dt>
-            <dd>revision {configuration.draftRevision}</dd>
-          </div>
-        )}
-      </dl>
-    </section>
+    </details>
   );
 }
 
@@ -478,8 +540,12 @@ function InspectorBody({
                 </span>
               )}
             </div>
-            <code>{run.runId}</code>
-            {run.requestId && <span>Request ID · {run.requestId}</span>}
+            <div className="opsmind-run-summary__ids">
+              <code title={run.runId}>{run.runId}</code>
+              {run.requestId && (
+                <span title={run.requestId}>Request ID · {run.requestId}</span>
+              )}
+            </div>
             <Link
               href={`/settings?tab=feedback&run_id=${encodeURIComponent(run.runId)}`}
               className="opsmind-feedback-link"
@@ -493,11 +559,6 @@ function InspectorBody({
               运行接口返回了未识别字段，当前仅展示已知的运行信息。
             </p>
           )}
-          <TraceSection trace={run.trace} />
-          <UnderstandingSection understanding={run.understanding} />
-          <DecisionSection decision={run.decision} />
-          <ConfigurationSection configuration={run.configuration} />
-          <EvidenceSection evidence={run.evidence} />
           {run.handoff?.required && (
             <section className="opsmind-handoff" aria-label="交接材料">
               <span>
@@ -508,6 +569,11 @@ function InspectorBody({
               {run.handoff.summary && <p>{run.handoff.summary}</p>}
             </section>
           )}
+          <EvidenceSection evidence={run.evidence} />
+          <TraceSection trace={run.trace} />
+          <UnderstandingSection understanding={run.understanding} />
+          <DecisionSection decision={run.decision} />
+          <ConfigurationSection configuration={run.configuration} />
         </>
       )}
     </div>

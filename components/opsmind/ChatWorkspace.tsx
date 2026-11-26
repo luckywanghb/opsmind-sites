@@ -775,6 +775,8 @@ export function ChatWorkspace() {
   const [handoffDoc, setHandoffDoc] = useState<UiHandoffDocument | null>(null);
   const isDesktopInspectorViewport = useIsDesktopInspectorViewport();
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const conversationRef = useRef<HTMLDivElement>(null);
+  const shouldStickToBottomRef = useRef(true);
   const detailRequestRef = useRef(0);
   const conversationGenerationRef = useRef(0);
   const activeThreadIdRef = useRef<string | null>(null);
@@ -1104,7 +1106,8 @@ export function ChatWorkspace() {
           [response.runId]: runProjection(response),
         }));
         setSopSession(response.troubleshooting);
-        if (response.handoff?.document) setHandoffDoc(response.handoff.document);
+        if (response.handoff?.document)
+          setHandoffDoc(response.handoff.document);
         setRunErrors((current) => {
           const next = { ...current };
           delete next[response.runId];
@@ -1227,6 +1230,7 @@ export function ChatWorkspace() {
 
   const handleComposerKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.nativeEvent.isComposing || event.key === 'Process') return;
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
         event.currentTarget.form?.requestSubmit();
@@ -1234,6 +1238,39 @@ export function ChatWorkspace() {
     },
     [],
   );
+
+  // Cross-browser auto-grow fallback for browsers without CSS field-sizing: content (e.g. Firefox / older Safari).
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [composer]);
+
+  const handleConversationScroll = useCallback(() => {
+    const container = conversationRef.current;
+    if (!container) return;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    shouldStickToBottomRef.current = distanceFromBottom < 96;
+  }, []);
+
+  useEffect(() => {
+    const container = conversationRef.current;
+    if (!container) return;
+    if (turns.length === 0) {
+      shouldStickToBottomRef.current = true;
+      return;
+    }
+    if (!shouldStickToBottomRef.current && !sending) return;
+    const reduced = window.matchMedia(
+      '(prefers-reduced-motion: reduce)',
+    ).matches;
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: reduced ? 'auto' : 'smooth',
+    });
+  }, [turns.length, progressSteps.length, handoffDoc, sending]);
 
   const selectedRun = selectedRunId
     ? (runDetails[selectedRunId] ?? null)
@@ -1272,7 +1309,9 @@ export function ChatWorkspace() {
               />
               <div>
                 <p className="opsmind-kicker">OPS MIND / CONVERSATION</p>
-                <h1>{threadTitle(activeThread)}</h1>
+                <h1 title={activeThread?.originalQuery.trim() || '新建对话'}>
+                  {threadTitle(activeThread)}
+                </h1>
               </div>
             </div>
             <div className="opsmind-topbar__actions">
@@ -1285,6 +1324,7 @@ export function ChatWorkspace() {
                   href="/settings?tab=knowledge"
                   className="opsmind-settings-link"
                   aria-label="知识配置"
+                  title="知识配置"
                 >
                   <BookOpenText aria-hidden="true" />
                   <span>知识配置</span>
@@ -1293,6 +1333,7 @@ export function ChatWorkspace() {
                   href="/settings?tab=prompts"
                   className="opsmind-settings-link"
                   aria-label="Prompt 配置"
+                  title="Prompt 配置"
                 >
                   <Code2 aria-hidden="true" />
                   <span>Prompt 配置</span>
@@ -1301,6 +1342,7 @@ export function ChatWorkspace() {
                   href="/settings?tab=models"
                   className="opsmind-settings-link"
                   aria-label="模型设置"
+                  title="模型设置"
                 >
                   <Settings2 aria-hidden="true" />
                   <span>模型设置</span>
@@ -1330,7 +1372,12 @@ export function ChatWorkspace() {
               className="opsmind-conversation-column"
               aria-label="对话内容"
             >
-              <div className="opsmind-conversation" aria-live="polite">
+              <div
+                ref={conversationRef}
+                onScroll={handleConversationScroll}
+                className="opsmind-conversation"
+                aria-live="polite"
+              >
                 {threadLoading ? (
                   <ConversationLoading />
                 ) : threadError ? (
@@ -1390,14 +1437,16 @@ export function ChatWorkspace() {
                     )}
                   </div>
                 )}
+                {handoffDoc && (
+                  <div className="opsmind-handoff-wrap">
+                    <HandoffPanel
+                      handoff={handoffDoc}
+                      onSupplementSaved={(updated) => setHandoffDoc(updated)}
+                    />
+                  </div>
+                )}
               </div>
 
-              {handoffDoc && (
-                <HandoffPanel
-                  handoff={handoffDoc}
-                  onSupplementSaved={(updated) => setHandoffDoc(updated)}
-                />
-              )}
               {sopSession && (
                 <SopPanel
                   session={sopSession}
