@@ -3,8 +3,9 @@
  *
  * 模型只产出 HandoffSummaryOutput（问题描述/影响对象/事实陈述/未知项/
  * 建议下一步）；来源装订全部由代码完成：
- * - SYSTEM 事实的 evidenceId 必须存在于当次 Run 的证据清单，否则降级为
- *   UNVERIFIED（证据不足如实标注，绝不为好看而补全猜测）。
+ * - SYSTEM 事实优先绑定当次 Run 的证据清单；交接生成步骤显式提供的前序
+ *   Run 证据可以按 Pn 或唯一原始 evidenceId 绑定，否则降级为 UNVERIFIED
+ *   （证据不足如实标注，绝不为好看而补全猜测）。
  * - 已做步骤与观察记录来自 MVP2.0 排查会话结构，观察一律标记
  *   USER_OBSERVATION。
  * - 用户补充只写入 userSupplement，与系统摘要分离，不升级为系统证据。
@@ -26,6 +27,7 @@ import {
   type HandoffSummaryOutput,
   type HandoffSupplementInput,
   type HandoffUserSupplement,
+  type PriorEvidenceRecord,
   type TroubleshootingState,
 } from '../types';
 import { findSopStep, resolveSopDocument } from '@/lib/sop/documents';
@@ -86,6 +88,8 @@ export interface BuildHandoffInput {
   summary: HandoffSummaryOutput;
   session: TroubleshootingState | null;
   evidenceItems: EvidenceItem[];
+  /** Compact projections from preceding runs, supplied only by graph handoff. */
+  priorEvidence?: PriorEvidenceRecord[];
   runId: string | null;
   threadId: string | null;
   now: string;
@@ -117,23 +121,53 @@ function bindSteps(session: TroubleshootingState | null): HandoffStepRecord[] {
   return records;
 }
 
-/** 装订事实来源：SYSTEM 事实必须命中当次 Run 证据，否则降级 UNVERIFIED。 */
+/**
+ * 装订事实来源：USER 永远保留用户观察；SYSTEM 事实优先绑定当前 Run，
+ * 再按 Pn 位置或唯一的原始 evidenceId 绑定前序 Run，最后降级
+ * UNVERIFIED。前序绑定保留原始 evidenceId/runId。
+ */
 function bindFacts(input: BuildHandoffInput): HandoffFact[] {
-  const evidenceIds = new Set(input.evidenceItems.map((item) => item.evidenceId));
+  const currentEvidenceIds = new Set(
+    input.evidenceItems.map((item) => item.evidenceId),
+  );
+  const priorEvidence = input.priorEvidence ?? [];
+
+  function priorByReference(reference: string): PriorEvidenceRecord | null {
+    const position = /^P([1-9][0-9]*)$/.exec(reference);
+    if (position) {
+      const index = Number(position[1]) - 1;
+      if (index >= 0 && index < priorEvidence.length) return priorEvidence[index];
+    }
+    const matches = priorEvidence.filter((item) => item.evidenceId === reference);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
   const facts: HandoffFact[] = [];
   for (const fact of input.summary.confirmedFacts) {
     let source: HandoffFactSource;
     let evidenceId: string | null = null;
+    let runId: string | null = null;
     if (fact.source === 'USER') {
       source = 'USER_OBSERVATION';
-    } else if (fact.evidenceId && evidenceIds.has(fact.evidenceId)) {
+    } else if (fact.evidenceId && currentEvidenceIds.has(fact.evidenceId)) {
       source = 'SYSTEM_EVIDENCE';
       evidenceId = fact.evidenceId;
+      runId = input.runId;
+    } else if (fact.evidenceId) {
+      const prior = priorByReference(fact.evidenceId);
+      if (prior) {
+        source = 'SYSTEM_EVIDENCE';
+        evidenceId = prior.evidenceId;
+        runId = prior.runId;
+      } else {
+        // 证据不足的项目如实标未验证，不补全猜测。
+        source = 'UNVERIFIED';
+      }
     } else {
       // 证据不足的项目如实标未验证，不补全猜测。
       source = 'UNVERIFIED';
     }
-    facts.push({ statement: fact.statement, source, evidenceId, runId: evidenceId ? input.runId : null, stepIndex: null });
+    facts.push({ statement: fact.statement, source, evidenceId, runId, stepIndex: null });
   }
   return facts.slice(0, MAX_HANDOFF_ITEMS);
 }

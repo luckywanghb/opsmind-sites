@@ -118,6 +118,37 @@ export interface UiHandoffDocument {
   userSupplement: UiHandoffSupplement | null;
 }
 
+export const SIMULATED_WORK_ORDER_STATUSES = [
+  'PENDING',
+  'IN_PROGRESS',
+  'PENDING_ACCEPTANCE',
+  'CLOSED',
+] as const;
+
+export type SimulatedWorkOrderStatus =
+  (typeof SIMULATED_WORK_ORDER_STATUSES)[number];
+
+export const SIMULATED_WORK_ORDER_STATUS_LABELS: Record<string, string> = {
+  PENDING: '待受理',
+  IN_PROGRESS: '处理中',
+  PENDING_ACCEPTANCE: '待验收确认',
+  CLOSED: '已关闭',
+};
+
+/** 应用内演示模拟工单（由人工在交接卡片确认创建，按登录账号隔离）。 */
+export interface UiSimulatedWorkOrder {
+  workOrderId: string;
+  threadId: string;
+  handoffId: string;
+  status: SimulatedWorkOrderStatus | (string & {});
+  currentNode: string;
+  currentHandler: string;
+  problemSummary: string;
+  impactObjects: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** MVP2.0 排查会话投影（服务端从锁定的 SOP 版本解析当前步骤）。 */
 export interface UiTroubleshootingStep {
   stepId: string;
@@ -237,6 +268,8 @@ export interface UiThreadDetail {
   troubleshooting: UiTroubleshooting | null;
   /** MVP2.1: 已生成的交接材料（刷新后仍可见）。 */
   handoff: UiHandoffDocument | null;
+  /** 人工确认创建的演示模拟工单（刷新后仍可见；未建单为 null）。 */
+  workOrder: UiSimulatedWorkOrder | null;
 }
 
 /**
@@ -697,6 +730,49 @@ export async function listThreads(
   return unwrapThreads(payload).map(normalizeThreadSummary);
 }
 
+export function normalizeSimulatedWorkOrder(
+  value: unknown,
+): UiSimulatedWorkOrder | null {
+  if (!isObject(value)) return null;
+  const workOrderId = stringValue(
+    readSnakeOrCamel(value, 'work_order_id', 'workOrderId'),
+  )?.trim();
+  const threadId = stringValue(
+    readSnakeOrCamel(value, 'thread_id', 'threadId'),
+  )?.trim();
+  const handoffId = stringValue(
+    readSnakeOrCamel(value, 'handoff_id', 'handoffId'),
+  )?.trim();
+  const status = stringValue(value.status)?.trim();
+  if (!workOrderId || !threadId || !handoffId || !status) return null;
+  return {
+    workOrderId,
+    threadId,
+    handoffId,
+    status,
+    currentNode:
+      stringValue(readSnakeOrCamel(value, 'current_node', 'currentNode')) ?? '',
+    currentHandler:
+      stringValue(
+        readSnakeOrCamel(value, 'current_handler', 'currentHandler'),
+      ) ?? '',
+    problemSummary:
+      stringValue(
+        readSnakeOrCamel(value, 'problem_summary', 'problemSummary'),
+      ) ?? '',
+    impactObjects: arrayValue(
+      readSnakeOrCamel(value, 'impact_objects', 'impactObjects'),
+    ).flatMap((item) => {
+      const text = stringValue(item)?.trim();
+      return text ? [text] : [];
+    }),
+    createdAt:
+      stringValue(readSnakeOrCamel(value, 'created_at', 'createdAt')) ?? '',
+    updatedAt:
+      stringValue(readSnakeOrCamel(value, 'updated_at', 'updatedAt')) ?? '',
+  };
+}
+
 export async function getThreadDetail(
   threadId: string,
   signal?: AbortSignal,
@@ -731,6 +807,9 @@ export async function getThreadDetail(
     ),
     handoff: normalizeHandoffDocument(
       isObject(payload.checkpoint) ? payload.checkpoint.handoff : null,
+    ),
+    workOrder: normalizeSimulatedWorkOrder(
+      readSnakeOrCamel(payload, 'work_order', 'workOrder'),
     ),
   };
 }
@@ -771,6 +850,71 @@ export async function updateHandoffSupplement(
     });
   }
   return document;
+}
+
+/** 人工二次确认后，基于当前会话交接材料幂等创建应用内模拟工单。 */
+export async function createSimulatedWorkOrder(
+  threadId: string,
+  clientRequestId?: string,
+): Promise<{ workOrder: UiSimulatedWorkOrder; created: boolean }> {
+  const payload = await requestJson(
+    `/api/v1/threads/${encodeURIComponent(threadId)}/work-order`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        client_request_id: clientRequestId ?? null,
+      }),
+    },
+  );
+  if (!isObject(payload)) {
+    throw new UiApiError('模拟工单创建结果无法识别。', {
+      code: 'INVALID_RESPONSE',
+      endpoint: '/api/v1/threads/:id/work-order',
+    });
+  }
+  const workOrder = normalizeSimulatedWorkOrder(
+    readSnakeOrCamel(payload, 'work_order', 'workOrder'),
+  );
+  if (!workOrder) {
+    throw new UiApiError('模拟工单创建结果无法识别。', {
+      code: 'INVALID_RESPONSE',
+      endpoint: '/api/v1/threads/:id/work-order',
+    });
+  }
+  return {
+    workOrder,
+    created: payload.created !== false,
+  };
+}
+
+/** 演示控制：推进当前登录用户模拟工单的状态（仅允许白名单状态流转）。 */
+export async function advanceSimulatedWorkOrder(
+  workOrderId: string,
+  status: SimulatedWorkOrderStatus,
+): Promise<UiSimulatedWorkOrder> {
+  const payload = await requestJson(
+    `/api/v1/work-orders/${encodeURIComponent(workOrderId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    },
+  );
+  if (!isObject(payload)) {
+    throw new UiApiError('模拟工单状态更新结果无法识别。', {
+      code: 'INVALID_RESPONSE',
+      endpoint: '/api/v1/work-orders/:id',
+    });
+  }
+  const workOrder = normalizeSimulatedWorkOrder(
+    readSnakeOrCamel(payload, 'work_order', 'workOrder'),
+  );
+  if (!workOrder) {
+    throw new UiApiError('模拟工单状态更新结果无法识别。', {
+      code: 'INVALID_RESPONSE',
+      endpoint: '/api/v1/work-orders/:id',
+    });
+  }
+  return workOrder;
 }
 
 /** One live progress signal emitted by the streaming chat endpoint. */

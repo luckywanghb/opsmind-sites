@@ -15,7 +15,11 @@ import {
   ClipboardCopy,
   Download,
   LoaderCircle,
+  MessageSquareText,
   PencilLine,
+  PlayCircle,
+  RotateCcw,
+  Ticket,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -23,7 +27,15 @@ import {
   handoffToMarkdown,
   handoffToPlainText,
 } from '@/lib/agent/handoff/render';
-import { type UiHandoffDocument, updateHandoffSupplement } from '@/lib/ui-api';
+import {
+  advanceSimulatedWorkOrder,
+  createSimulatedWorkOrder,
+  SIMULATED_WORK_ORDER_STATUS_LABELS,
+  type SimulatedWorkOrderStatus,
+  type UiHandoffDocument,
+  type UiSimulatedWorkOrder,
+  updateHandoffSupplement,
+} from '@/lib/ui-api';
 
 const FACT_SOURCE_LABELS: Record<string, string> = {
   SYSTEM_EVIDENCE: '系统证据',
@@ -37,6 +49,20 @@ const OUTCOME_LABELS: Record<string, string> = {
   UNCLEAR: '不清楚',
   UNABLE: '无法执行',
 };
+
+function factSourceLabel(
+  fact: UiHandoffDocument['confirmedFacts'][number],
+  handoffRunId: string,
+): string {
+  if (
+    fact.source === 'SYSTEM_EVIDENCE' &&
+    fact.runId &&
+    fact.runId !== handoffRunId
+  ) {
+    return '系统证据（前序轮次）';
+  }
+  return FACT_SOURCE_LABELS[fact.source] ?? fact.source;
+}
 
 function factSourceNote(
   fact: UiHandoffDocument['confirmedFacts'][number],
@@ -66,17 +92,41 @@ function downloadMarkdown(handoff: UiHandoffDocument): void {
   URL.revokeObjectURL(url);
 }
 
+function workOrderStatusTone(status: string): string {
+  switch (status) {
+    case 'CLOSED':
+      return 'is-closed';
+    case 'PENDING_ACCEPTANCE':
+      return 'is-acceptance';
+    case 'IN_PROGRESS':
+      return 'is-progress';
+    default:
+      return 'is-pending';
+  }
+}
+
 export function HandoffPanel({
   handoff,
+  workOrder: threadWorkOrder,
   onSupplementSaved,
+  onWorkOrderChanged,
+  onQueryWorkOrder,
 }: {
   handoff: UiHandoffDocument;
+  workOrder?: UiSimulatedWorkOrder | null;
   onSupplementSaved?: (document: UiHandoffDocument) => void;
+  onWorkOrderChanged?: (workOrder: UiSimulatedWorkOrder) => void;
+  onQueryWorkOrder?: (prompt: string) => void;
 }) {
+  const workOrder = threadWorkOrder?.handoffId === handoff.handoffId ? threadWorkOrder : null;
   const [copied, setCopied] = useState(false);
+  const [copiedWorkOrderId, setCopiedWorkOrderId] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmingWorkOrder, setConfirmingWorkOrder] = useState(false);
+  const [workOrderBusy, setWorkOrderBusy] = useState(false);
+  const [workOrderError, setWorkOrderError] = useState<string | null>(null);
   const [impactScope, setImpactScope] = useState(
     handoff.userSupplement?.impactScope ?? '',
   );
@@ -126,6 +176,57 @@ export function HandoffPanel({
       setError(cause instanceof Error ? cause.message : '补充保存失败。');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const copyWorkOrderId = async () => {
+    if (!workOrder) return;
+    try {
+      await navigator.clipboard.writeText(workOrder.workOrderId);
+      setWorkOrderError(null);
+      setCopiedWorkOrderId(true);
+      setTimeout(() => setCopiedWorkOrderId(false), 2000);
+    } catch {
+      setWorkOrderError('复制工单号失败，请手动复制。');
+    }
+  };
+
+  const submitSimulatedWorkOrder = async () => {
+    if (!handoff.threadId || workOrderBusy) return;
+    setWorkOrderBusy(true);
+    setWorkOrderError(null);
+    try {
+      const { workOrder: created } = await createSimulatedWorkOrder(
+        handoff.threadId,
+        `wo-${handoff.handoffId}`,
+      );
+      onWorkOrderChanged?.(created);
+      setConfirmingWorkOrder(false);
+    } catch (cause) {
+      setWorkOrderError(
+        cause instanceof Error ? cause.message : '模拟工单创建失败。',
+      );
+    } finally {
+      setWorkOrderBusy(false);
+    }
+  };
+
+  const transitionWorkOrder = async (nextStatus: SimulatedWorkOrderStatus) => {
+    if (!workOrder || workOrderBusy) return;
+    setWorkOrderBusy(true);
+    setWorkOrderError(null);
+    try {
+      const updated = await advanceSimulatedWorkOrder(
+        workOrder.workOrderId,
+        nextStatus,
+      );
+      onWorkOrderChanged?.(updated);
+    } catch (cause) {
+      setWorkOrderError(
+        cause instanceof Error ? cause.message : '模拟工单状态推进失败。',
+      );
+    } finally {
+      setWorkOrderBusy(false);
     }
   };
 
@@ -194,7 +295,7 @@ export function HandoffPanel({
                 <span
                   className={`opsmind-handoffcard__source ${factSourceTone(fact.source)}`}
                 >
-                  {FACT_SOURCE_LABELS[fact.source] ?? fact.source}
+                  {factSourceLabel(fact, handoff.runId)}
                   {fact.source === 'USER_OBSERVATION' ? '（未经系统验证）' : ''}
                   {factSourceNote(fact) ? ` · ${factSourceNote(fact)}` : ''}
                 </span>
@@ -361,6 +462,223 @@ export function HandoffPanel({
         {error && (
           <p className="opsmind-handoffcard__error" role="alert">
             {error}
+          </p>
+        )}
+      </section>
+
+      <section className="opsmind-handoffcard__section opsmind-handoffcard__section--workorder">
+        <h3>
+          模拟工单闭环
+          <span className="opsmind-handoffcard__source">
+            需人工确认触发，仅写入当前账号演示数据
+          </span>
+        </h3>
+        {workOrder ? (
+          <div className="opsmind-workorder-card">
+            <div className="opsmind-workorder-card__head">
+              <div className="opsmind-workorder-card__id-group">
+                <Ticket className="size-4 shrink-0" aria-hidden="true" />
+                <code>{workOrder.workOrderId}</code>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="opsmind-workorder-card__copy"
+                  onClick={() => void copyWorkOrderId()}
+                >
+                  {copiedWorkOrderId ? (
+                    <Check aria-hidden="true" />
+                  ) : (
+                    <ClipboardCopy aria-hidden="true" />
+                  )}
+                  {copiedWorkOrderId ? '已复制' : '复制单号'}
+                </Button>
+              </div>
+              <span
+                className={`opsmind-workorder-card__status ${workOrderStatusTone(workOrder.status)}`}
+              >
+                {SIMULATED_WORK_ORDER_STATUS_LABELS[workOrder.status] ??
+                  workOrder.status}
+              </span>
+            </div>
+            <dl className="opsmind-workorder-card__meta">
+              <div>
+                <dt>当前节点</dt>
+                <dd>{workOrder.currentNode || '—'}</dd>
+              </div>
+              <div>
+                <dt>当前处理人</dt>
+                <dd>{workOrder.currentHandler || '—'}</dd>
+              </div>
+              <div>
+                <dt>最近更新</dt>
+                <dd>
+                  {workOrder.updatedAt
+                    ? workOrder.updatedAt.slice(0, 16).replace('T', ' ')
+                    : '—'}
+                </dd>
+              </div>
+            </dl>
+            <p className="opsmind-workorder-card__note">
+              已创建应用内模拟工单（未接入外部真实工单系统）。推进状态后，可在下方对话里让
+              Agent 重新查询最新进展。
+            </p>
+            <div className="opsmind-workorder-card__actions">
+              {workOrder.status === 'PENDING' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={workOrderBusy}
+                  onClick={() => void transitionWorkOrder('IN_PROGRESS')}
+                >
+                  {workOrderBusy ? (
+                    <LoaderCircle className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <PlayCircle aria-hidden="true" />
+                  )}
+                  模拟受理并处理
+                </Button>
+              )}
+              {workOrder.status === 'IN_PROGRESS' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={workOrderBusy}
+                  onClick={() => void transitionWorkOrder('PENDING_ACCEPTANCE')}
+                >
+                  {workOrderBusy ? (
+                    <LoaderCircle className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <PlayCircle aria-hidden="true" />
+                  )}
+                  模拟处理完成（待验收）
+                </Button>
+              )}
+              {workOrder.status === 'PENDING_ACCEPTANCE' && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={workOrderBusy}
+                    onClick={() => void transitionWorkOrder('CLOSED')}
+                  >
+                    {workOrderBusy ? (
+                      <LoaderCircle
+                        className="animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Check aria-hidden="true" />
+                    )}
+                    确认已解决（关闭）
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={workOrderBusy}
+                    onClick={() => void transitionWorkOrder('IN_PROGRESS')}
+                  >
+                    <RotateCcw aria-hidden="true" />
+                    问题仍在（退回处理中）
+                  </Button>
+                </>
+              )}
+              {workOrder.status === 'CLOSED' && (
+                <span className="opsmind-workorder-card__done">
+                  模拟工单已关闭，可继续在对话中回查最终状态。
+                </span>
+              )}
+              {onQueryWorkOrder && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    onQueryWorkOrder(
+                      `帮我查询工单 ${workOrder.workOrderId} 的当前状态和处理进展。`,
+                    )
+                  }
+                >
+                  <MessageSquareText aria-hidden="true" />
+                  在对话中查此工单
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : confirmingWorkOrder ? (
+          <section
+            className="opsmind-handoffcard__confirm"
+            aria-label="确认创建模拟工单"
+          >
+            <p className="opsmind-handoffcard__confirm-title">
+              确认基于本交接材料创建应用内模拟工单？
+            </p>
+            <p className="opsmind-handoffcard__confirm-summary">
+              问题摘要：{handoff.problemDescription}
+            </p>
+            {handoff.impactObjects.length > 0 && (
+              <p className="opsmind-handoffcard__confirm-summary">
+                影响对象：{handoff.impactObjects.join('、')}
+              </p>
+            )}
+            <p className="opsmind-handoffcard__confirm-hint">
+              本操作仅在当前账号下创建演示模拟工单（不会提交给外部系统）；重复点击或重试只会创建
+              1 张工单。
+            </p>
+            <div className="opsmind-handoffcard__confirm-actions">
+              <Button
+                type="button"
+                size="sm"
+                disabled={workOrderBusy}
+                onClick={() => void submitSimulatedWorkOrder()}
+              >
+                {workOrderBusy ? (
+                  <LoaderCircle className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Ticket aria-hidden="true" />
+                )}
+                确认提交模拟工单
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={workOrderBusy}
+                onClick={() => {
+                  setConfirmingWorkOrder(false);
+                  setWorkOrderError(null);
+                }}
+              >
+                取消
+              </Button>
+            </div>
+          </section>
+        ) : (
+          <div className="opsmind-handoffcard__workorder-entry">
+            <p>
+              模型不会自动替你建单。点击下方按钮经你二次确认后，可创建应用内模拟工单并体验状态推进与对话回查。
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!handoff.threadId}
+              onClick={() => {
+                setConfirmingWorkOrder(true);
+                setWorkOrderError(null);
+              }}
+            >
+              <Ticket aria-hidden="true" />
+              创建模拟工单
+            </Button>
+          </div>
+        )}
+        {workOrderError && (
+          <p className="opsmind-handoffcard__error" role="alert">
+            {workOrderError}
           </p>
         )}
       </section>

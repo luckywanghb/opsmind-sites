@@ -94,6 +94,7 @@ const actionLabels: Record<string, string> = {
   ASK_USER: '等待补充',
   SEARCH: '检索信息',
   REPLY: '生成回复',
+  SOP_GUIDE: '分步排查',
   TRANSFER_HUMAN: '转人工',
   END_CONVERSATION: '结束会话',
 };

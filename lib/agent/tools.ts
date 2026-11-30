@@ -24,7 +24,7 @@ import {
 const MAX_TOOL_RESULT_BYTES = 16 * 1024;
 
 type WorkOrderRequest = { work_order_id: string };
-type WorkOrderResponse = ToolResponse & {
+export type WorkOrderResponse = ToolResponse & {
   result_status: ToolResultStatus;
   work_order_id: string;
   status: string | null;
@@ -616,12 +616,12 @@ export interface KnowledgeDocument {
 }
 
 /**
- * Optional inputs used when the server composes a run from a published
- * knowledge snapshot.  Leaving the argument out deliberately keeps the
- * original synthetic MVP fixture behavior for parity and local probes.
+ * Optional inputs for a server-composed run. Leaving them out keeps the
+ * original synthetic fixtures available for parity and local probes.
  */
 export interface DefaultToolRegistrationOptions {
   knowledgeDocuments?: readonly KnowledgeDocument[];
+  lookupWorkOrder?: (workOrderId: string) => Promise<WorkOrderResponse | null>;
 }
 
 interface KnowledgeChunk extends KnowledgeDocument {
@@ -1040,20 +1040,24 @@ const SYNTHETIC_WORK_ORDERS: Readonly<Record<string, WorkOrderResponse>> = {
   },
 };
 
-function syntheticWorkOrder(request: WorkOrderRequest): WorkOrderResponse {
-  const result = SYNTHETIC_WORK_ORDERS[request.work_order_id];
-  if (!result) {
-    return {
-      result_status: 'not_found',
-      work_order_id: request.work_order_id,
-      status: null,
-      current_node: null,
-      current_handler: null,
-      waiting_hours: null,
-      abnormal: null,
-    };
+async function queryWorkOrder(
+  request: WorkOrderRequest,
+  lookupWorkOrder: DefaultToolRegistrationOptions['lookupWorkOrder'],
+): Promise<WorkOrderResponse> {
+  const id = request.work_order_id;
+  if (Object.hasOwn(SYNTHETIC_WORK_ORDERS, id)) {
+    return { ...SYNTHETIC_WORK_ORDERS[id] };
   }
-  return { ...result };
+  const workOrder = await lookupWorkOrder?.(id);
+  return workOrder ?? {
+    result_status: 'not_found',
+    work_order_id: id,
+    status: null,
+    current_node: null,
+    current_handler: null,
+    waiting_hours: null,
+    abnormal: null,
+  };
 }
 
 const SYNTHETIC_PERMISSIONS: Readonly<Record<string, PermissionResponse>> = {
@@ -1214,7 +1218,7 @@ export function defaultToolRegistrations(
       },
       validateWorkOrderRequest,
       validateWorkOrderResponse,
-      async (request) => syntheticWorkOrder(request),
+      (request) => queryWorkOrder(request, options.lookupWorkOrder),
     ),
     registration(
       {

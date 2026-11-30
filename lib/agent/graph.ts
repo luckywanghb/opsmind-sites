@@ -324,7 +324,10 @@ function addEvidence(state: OpsAgentState, execution: ToolInvocationResult): Ops
   };
   const items = stableEvidenceItems([...state.evidence.items, item]);
   if (items.length > MAX_EVIDENCE_ITEMS || jsonBytes(items) > MAX_EVIDENCE_BYTES) throw new Error('evidence exceeds run budget');
-  return { ...state, evidence: { items } };
+  // Preserve prior-run projections while replacing only this run's current
+  // evidence collection.  A successful tool call must not erase the
+  // checkpoint context needed by a later handoff in the same run.
+  return { ...state, evidence: { ...state.evidence, items } };
 }
 
 function setBlocked(state: OpsAgentState, reason: string): OpsAgentState {
@@ -761,6 +764,7 @@ export function buildAgentGraph(gateway: ModelGateway, suppliedRegistry?: ToolRe
             summary: invocation.value,
             session: state.agent.troubleshooting,
             evidenceItems: state.agent.evidence.items,
+            priorEvidence: state.agent.evidence.prior ?? [],
             runId: state.agent.meta.runId,
             threadId: state.agent.conversation.threadId,
             now: new Date().toISOString(),

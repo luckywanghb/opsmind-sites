@@ -4,6 +4,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import { ApiError } from './api';
 import { D1ConversationRepository } from './persistence/conversations';
 import { D1RunRepository } from './persistence/runs';
+import { D1SimulatedWorkOrderRepository } from './persistence/work-orders';
 import { D1ConfigRepository, D1FeedbackRepository } from './config';
 import type { SiteEnvironment, SiteRepositories } from './runtime';
 
@@ -20,6 +21,7 @@ export function siteRepositories(): SiteRepositories {
   return {
     conversations: new D1ConversationRepository(database),
     runs: new D1RunRepository(database),
+    workOrders: new D1SimulatedWorkOrderRepository(database),
     config: new D1ConfigRepository(database),
     feedback: new D1FeedbackRepository(database),
   };

@@ -34,7 +34,7 @@ export async function POST(request: Request): Promise<Response> {
     const runId = input.runId ?? newRunId();
     if (!wantsEventStream(request)) {
       const result = await executeChat(
-        buildSiteRuntime(environment, repositories, configuration),
+        buildSiteRuntime(environment, repositories, configuration, { ownerUserId: owner.userId }),
         owner,
         input,
         requestId,
@@ -67,7 +67,7 @@ export async function POST(request: Request): Promise<Response> {
         void (async () => {
           try {
             const result = await executeChat(
-              buildSiteRuntime(environment, repositories, configuration),
+              buildSiteRuntime(environment, repositories, configuration, { ownerUserId: owner.userId }),
               owner,
               input,
               requestId,

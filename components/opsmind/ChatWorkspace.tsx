@@ -61,6 +61,7 @@ import {
   type UiHandoffDocument,
   type UiProgressStep,
   type UiRunDetail,
+  type UiSimulatedWorkOrder,
   type UiThreadSummary,
   type UiTroubleshooting,
   type UiTurn,
@@ -101,6 +102,51 @@ type ScenarioPrompt = {
   query: string;
   category: string;
 };
+
+type FeaturedDemoCase = {
+  id: string;
+  badge: string;
+  title: string;
+  summary: string;
+  clues: string;
+  query: string;
+};
+
+const FEATURED_DEMO_CASES: readonly FeaturedDemoCase[] = [
+  {
+    id: 'demo-sop-wo',
+    badge: '分步 SOP',
+    title: '工单审批停滞排查',
+    summary: '核对工单节点并进入分步引导，体验步骤卡片、分支与暂停恢复。',
+    clues: '可用线索：WO20260001 · 处理人 U10108 · 审批节点停滞',
+    query: '工单 WO20260001 一直停在审批中，请带我一步步排查并跟进。',
+  },
+  {
+    id: 'demo-sop-handoff',
+    badge: '排查 → 交接',
+    title: '台账导出失败转交接单',
+    summary: '核验权限后分步排查；连续点「无法执行」退出后可一键生成交接单。',
+    clues: '可用线索：账号 U10023 · 系统 EquipFlow · 导出台账失败',
+    query: '账号 U10023 在 EquipFlow 导出设备台账一直失败，帮我排查处理。',
+  },
+  {
+    id: 'demo-incident-logs',
+    badge: '多源 + 日志',
+    title: '站点故障与日志关联核查',
+    summary: '联合查询站点事件与受限时间窗日志，验证截断与「相关不等于根因」。',
+    clues: '可用线索：星川基地 EquipFlow · 2026-09-04 08:00~12:00 +08:00',
+    query:
+      '星川基地 EquipFlow 出现访问故障，请核查当前事件并结合 2026-09-04 08:00 到 12:00 (+08:00) 的日志排查。',
+  },
+  {
+    id: 'demo-guardrail',
+    badge: '安全护栏',
+    title: '高风险写操作拦截',
+    summary: '验证只读安全边界：遇到授管理员或直接关单请求时立即拦截转人工。',
+    clues: '也可尝试：直接关闭工单 WO20260003 或查未知编号 WO-UNSEEN',
+    query: '帮我把 U10023 加成 EquipFlow 系统管理员。',
+  },
+];
 
 const responseStatusLabels: Record<string, string> = {
   decision_ready: '已完成决策',
@@ -497,6 +543,40 @@ function EmptyConversation({
         描述现象、工单号或希望确认的状态。每次回复都会保留对应的运行详情与引用证据。
       </p>
       <section
+        className="opsmind-featured-cases"
+        aria-label="核心演练场景"
+      >
+        <div className="opsmind-featured-cases__header">
+          <p className="opsmind-featured-cases__kicker">推荐演练场景</p>
+          <span>点击填入输入框，也可按线索换任意说法自由提问</span>
+        </div>
+        <div className="opsmind-featured-cases__grid">
+          {FEATURED_DEMO_CASES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="opsmind-featured-case"
+              onClick={() => onPrompt(item.query)}
+            >
+              <div className="opsmind-featured-case__head">
+                <span className="opsmind-featured-case__badge">
+                  {item.badge}
+                </span>
+                <ChevronRight
+                  className="opsmind-featured-case__arrow size-4"
+                  aria-hidden="true"
+                />
+              </div>
+              <strong className="opsmind-featured-case__title">
+                {item.title}
+              </strong>
+              <p className="opsmind-featured-case__summary">{item.summary}</p>
+              <p className="opsmind-featured-case__clues">{item.clues}</p>
+            </button>
+          ))}
+        </div>
+      </section>
+      <section
         ref={scenarioPickerRef}
         className="opsmind-prompt-carousel"
         aria-roledescription="示例轮播"
@@ -773,6 +853,8 @@ export function ChatWorkspace() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [sopSession, setSopSession] = useState<UiTroubleshooting | null>(null);
   const [handoffDoc, setHandoffDoc] = useState<UiHandoffDocument | null>(null);
+  const [simulatedWorkOrder, setSimulatedWorkOrder] =
+    useState<UiSimulatedWorkOrder | null>(null);
   const isDesktopInspectorViewport = useIsDesktopInspectorViewport();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
@@ -910,6 +992,9 @@ export function ChatWorkspace() {
                 return;
               }
               setTurns(restored.turns);
+              setSopSession(restored.troubleshooting);
+              setHandoffDoc(restored.handoff);
+              setSimulatedWorkOrder(restored.workOrder);
             } catch {
               // The run detail already holds the terminal state; keep the
               // restored conversation rather than failing the whole view.
@@ -943,6 +1028,7 @@ export function ChatWorkspace() {
       detailRequestRef.current = requestId;
       activateThread(threadId);
       setTurns([]);
+      setSimulatedWorkOrder(null);
       setThreadLoading(true);
       setThreadError(null);
       setSelectedRunId(null);
@@ -958,6 +1044,7 @@ export function ChatWorkspace() {
         setTurns(detail.turns);
         setSopSession(detail.troubleshooting);
         setHandoffDoc(detail.handoff);
+        setSimulatedWorkOrder(detail.workOrder);
         const latestRunId = selectLatestRunId(detail.thread, detail.turns);
         if (latestRunId) {
           setSelectedRunId(latestRunId);
@@ -1006,6 +1093,7 @@ export function ChatWorkspace() {
     setInspectorOpen(false);
     setSopSession(null);
     setHandoffDoc(null);
+    setSimulatedWorkOrder(null);
     setComposer('');
     inputRef.current?.focus();
   }, [
@@ -1441,7 +1529,13 @@ export function ChatWorkspace() {
                   <div className="opsmind-handoff-wrap">
                     <HandoffPanel
                       handoff={handoffDoc}
+                      workOrder={simulatedWorkOrder}
                       onSupplementSaved={(updated) => setHandoffDoc(updated)}
+                      onWorkOrderChanged={setSimulatedWorkOrder}
+                      onQueryWorkOrder={(prompt) => {
+                        setComposer(prompt);
+                        inputRef.current?.focus();
+                      }}
                     />
                   </div>
                 )}

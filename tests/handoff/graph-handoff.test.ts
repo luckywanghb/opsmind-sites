@@ -236,6 +236,7 @@ async function turn(
   threadId: string,
   message: string,
   responses: unknown[],
+  runIdOverride?: string,
 ): Promise<HandoffTestResponse> {
   runCounter += 1;
   const result = await executeChat(
@@ -243,7 +244,7 @@ async function turn(
     OWNER,
     { message, threadId, runId: null, sourceContext: { channel: 'handoff-test' } } satisfies ChatInput,
     `handoff-req-${runCounter}`,
-    `handoff-run-${runCounter}`,
+    runIdOverride ?? `handoff-run-${runCounter}`,
     threadId,
   );
   return result as unknown as HandoffTestResponse;
@@ -474,3 +475,60 @@ void test('旧能力不退化：harness 强制转人工（工具策略拒绝）�
   // checkpoint 无交接材料。
   assert.equal(repos.snapshot().checkpoint?.handoff, null);
 });;
+
+void test('跨 Run 交接：首轮查询证据经 checkpoint 传入后续排查退出与无工具 handoff', async () => {
+  const repos = memoryConversations();
+  const threadId = 'thread-handoff-prior-run';
+
+  const lookup = await turn(repos, threadId, '请查询账号 U10023 在 EquipFlow 的权限', [
+    understanding('CHECK_STATUS'),
+    actionDecision('SEARCH'),
+    {
+      selected_tool: 'permission_query',
+      tool_name: 'permission_query',
+      arguments: { user_id: 'U10023', system_id: 'EquipFlow' },
+      expected_resolution: '读取当前权限状态',
+      goal: 'g',
+    },
+    {
+      evidence_sufficient: true,
+      summary: 'U10023 缺少 EQUIPMENT_LEDGER_VIEW',
+      confirmed_facts: ['U10023 缺少 EQUIPMENT_LEDGER_VIEW'],
+      unresolved_questions: [],
+      recommended_action: 'REPLY',
+    },
+    actionDecision('REPLY'),
+    replyPlan(),
+  ], 'run-1');
+  assert.equal(lookup.status, 'completed');
+  const firstCheckpoint = repos.snapshot().checkpoint;
+  assert.equal(firstCheckpoint?.priorEvidence?.length, 1);
+  assert.equal(firstCheckpoint?.priorEvidence?.[0].evidenceId, 'E1');
+  const lookupRunId = firstCheckpoint?.priorEvidence?.[0].runId;
+  assert.ok(lookupRunId);
+
+  await exitTroubleshooting(repos, threadId);
+
+  const handoff = await turn(repos, threadId, '生成交接单', [
+    understanding('CONTINUE_CASE'),
+    actionDecision('TRANSFER_HUMAN'),
+    handoffSummary({
+      confirmed_facts: [
+        { statement: '上一轮查询确认账号缺少权限。', evidence_id: 'P1', source: 'SYSTEM' },
+      ],
+    }),
+  ], 'run-N');
+  assert.equal(handoff.status, 'transferred');
+  const document = handoff.handoff?.document;
+  assert.ok(document);
+  assert.equal(lookupRunId, 'run-1');
+  assert.equal(document.runId, 'run-N');
+  const fact = document.confirmedFacts[0];
+  assert.deepEqual([fact.source, fact.evidenceId, fact.runId], ['SYSTEM_EVIDENCE', 'E1', lookupRunId]);
+
+  // The final handoff run used only the structured summary; its evidence
+  // collection is empty while the prior binding remains traceable.
+  const storedRun = await repos.runs.getRun({ runId: document.runId, userId: OWNER.userId });
+  assert.deepEqual(storedRun?.evidence, []);
+  assert.equal(repos.snapshot().checkpoint?.priorEvidence?.[0].runId, lookupRunId);
+});

@@ -306,6 +306,38 @@ export const runFeedback = sqliteTable(
   ],
 );
 
+export const simulatedWorkOrders = sqliteTable(
+  'simulated_work_orders',
+  {
+    workOrderId: text('work_order_id').primaryKey().notNull(),
+    ownerUserId: text('owner_user_id').notNull(),
+    threadId: text('thread_id').notNull(),
+    handoffId: text('handoff_id').notNull(),
+    clientRequestId: text('client_request_id'),
+    status: text('status').notNull(),
+    currentNode: text('current_node').notNull(),
+    currentHandler: text('current_handler').notNull(),
+    problemSummary: text('problem_summary').notNull(),
+    impactObjectsJson: text('impact_objects_json').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    unique('simulated_work_orders_owner_handoff_unique').on(
+      table.ownerUserId,
+      table.handoffId,
+    ),
+    index('simulated_work_orders_owner_thread_idx').on(
+      table.ownerUserId,
+      table.threadId,
+    ),
+    check(
+      'simulated_work_orders_status_check',
+      sql`${table.status} in ('PENDING', 'IN_PROGRESS', 'PENDING_ACCEPTANCE', 'CLOSED')`,
+    ),
+  ],
+);
+
 export const schema = {
   schemaMetadata,
   agentRuns,
@@ -320,4 +352,5 @@ export const schema = {
   configPreviewSnapshots,
   configActive,
   runFeedback,
+  simulatedWorkOrders,
 };

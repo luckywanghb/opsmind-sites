@@ -62,8 +62,11 @@ const OUTCOME_LABELS: Record<string, string> = {
   UNABLE: '无法执行',
 };
 
-function factSourceNote(fact: HandoffFact): string {
-  const parts: string[] = [FACT_SOURCE_LABELS[fact.source]];
+function factSourceNote(fact: HandoffFact, handoffRunId: string): string {
+  const sourceLabel = fact.source === 'SYSTEM_EVIDENCE' && fact.runId && fact.runId !== handoffRunId
+    ? '系统证据（前序轮次）'
+    : FACT_SOURCE_LABELS[fact.source];
+  const parts: string[] = [sourceLabel];
   if (fact.evidenceId) parts.push(`证据 ${fact.evidenceId}`);
   if (fact.runId) parts.push(`Run ${fact.runId}`);
   if (fact.stepIndex !== null) parts.push(`排查步骤 ${fact.stepIndex}`);
@@ -105,7 +108,7 @@ export function handoffToPlainText(document: HandoffDocumentLike): string {
   lines.push('');
   lines.push('三、已确认事实（含来源）');
   if (document.confirmedFacts.length > 0) {
-    for (const fact of document.confirmedFacts) lines.push(`- ${fact.statement}（${factSourceNote(fact)}）`);
+    for (const fact of document.confirmedFacts) lines.push(`- ${fact.statement}（${factSourceNote(fact, document.runId)}）`);
   } else {
     lines.push('- 暂无系统确认事实。');
   }
@@ -168,7 +171,7 @@ export function handoffToMarkdown(document: HandoffDocumentLike): string {
   if (document.confirmedFacts.length > 0) {
     for (const fact of document.confirmedFacts) {
       lines.push(`- ${fact.statement}`);
-      lines.push(`  - 来源：${factSourceNote(fact)}`);
+      lines.push(`  - 来源：${factSourceNote(fact, document.runId)}`);
     }
   } else {
     lines.push('- 暂无系统确认事实。');

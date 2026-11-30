@@ -161,6 +161,7 @@ const taskLabels: Record<string, string> = {
   CLARIFICATION: '澄清问题',
   RESPONSE_GENERATION: '结果回复',
   HANDOFF_GENERATION: '交接材料生成',
+  SOP_STEP_DECISION: '排查步骤决策',
 };
 
 const profileLabels: Record<string, string> = {

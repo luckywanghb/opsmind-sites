@@ -7,7 +7,7 @@ import {
   parseHandoffSummary,
 } from '../../lib/agent/handoff/build';
 import { startSopSession, recordSopObservation } from '../../lib/sop/machine';
-import type { EvidenceItem, TroubleshootingState } from '../../lib/agent/types';
+import type { EvidenceItem, PriorEvidenceRecord, TroubleshootingState } from '../../lib/agent/types';
 
 const NOW = '2026-09-13T08:00:00.000Z';
 
@@ -37,6 +37,18 @@ function evidence(): EvidenceItem[] {
       timestamp: NOW,
     } as EvidenceItem,
   ];
+}
+
+function priorEvidence(overrides: Partial<PriorEvidenceRecord> = {}): PriorEvidenceRecord {
+  return {
+    evidenceId: 'E1',
+    runId: 'run-prior',
+    source: 'permission_query',
+    summary: '上一轮权限查询',
+    keyFields: { user_id: 'U10023' },
+    timestamp: NOW,
+    ...overrides,
+  };
 }
 
 function session(): TroubleshootingState {
@@ -92,6 +104,82 @@ void test('来源装订：SYSTEM 事实必须命中当次证据，否则降级 U
   assert.deepEqual([valid.source, valid.evidenceId, valid.runId], ['SYSTEM_EVIDENCE', 'E1', 'run-42']);
   assert.deepEqual([invalid.source, invalid.evidenceId, invalid.runId], ['UNVERIFIED', null, null]);
   assert.deepEqual([user.source, user.evidenceId], ['USER_OBSERVATION', null]);
+});
+
+void test('前序证据装订：P 索引、唯一原始 E 与未知引用按边界绑定', () => {
+  const doc = buildHandoffDocument({
+    summary: parseHandoffSummary({
+      problem_description: '前序运行证据装订测试。',
+      impact_objects: [],
+      confirmed_facts: [
+        { statement: 'P1 指向上一轮权限查询。', evidence_id: 'P1', source: 'SYSTEM' },
+        { statement: '唯一的 E1 前序证据可回溯。', evidence_id: 'E1', source: 'SYSTEM' },
+        { statement: '不存在的 P99 不得编造。', evidence_id: 'P99', source: 'SYSTEM' },
+      ],
+      unknowns: [],
+      suggested_next_steps: [],
+    }),
+    session: null,
+    evidenceItems: [],
+    priorEvidence: [
+      priorEvidence(),
+    ],
+    runId: 'run-handoff',
+    threadId: 'thread-h1',
+    now: NOW,
+  });
+  assert.deepEqual(
+    doc.confirmedFacts.map((fact) => [fact.source, fact.evidenceId, fact.runId]),
+    [
+      ['SYSTEM_EVIDENCE', 'E1', 'run-prior'],
+      ['SYSTEM_EVIDENCE', 'E1', 'run-prior'],
+      ['UNVERIFIED', null, null],
+    ],
+  );
+});
+
+void test('前序证据装订：歧义的原始 E1 不选择任一 Run', () => {
+  const doc = buildHandoffDocument({
+    summary: parseHandoffSummary({
+      problem_description: '歧义前序证据测试。',
+      impact_objects: [],
+      confirmed_facts: [{ statement: '重复 E1 无法安全选择。', evidence_id: 'E1', source: 'SYSTEM' }],
+      unknowns: [],
+      suggested_next_steps: [],
+    }),
+    session: null,
+    evidenceItems: [],
+    priorEvidence: [
+      priorEvidence({ runId: 'run-prior-a' }),
+      priorEvidence({ runId: 'run-prior-b' }),
+    ],
+    runId: 'run-handoff',
+    threadId: 'thread-h1',
+    now: NOW,
+  });
+  assert.deepEqual([doc.confirmedFacts[0].source, doc.confirmedFacts[0].evidenceId, doc.confirmedFacts[0].runId], ['UNVERIFIED', null, null]);
+});
+
+void test('前序证据与当前 Run 同名时：当前证据绑定优先于前序证据', () => {
+  const doc = buildHandoffDocument({
+    summary: parseHandoffSummary({
+      problem_description: '当前证据优先测试。',
+      impact_objects: [],
+      confirmed_facts: [{ statement: 'E1 来自当前查询。', evidence_id: 'E1', source: 'SYSTEM' }],
+      unknowns: [],
+      suggested_next_steps: [],
+    }),
+    session: null,
+    evidenceItems: evidence(),
+    priorEvidence: [priorEvidence({ evidenceId: 'E1', runId: 'run-old' })],
+    runId: 'run-current',
+    threadId: 'thread-h1',
+    now: NOW,
+  });
+  assert.deepEqual(
+    [doc.confirmedFacts[0].source, doc.confirmedFacts[0].evidenceId, doc.confirmedFacts[0].runId],
+    ['SYSTEM_EVIDENCE', 'E1', 'run-current'],
+  );
 });
 
 void test('步骤装订：步骤序号/标题取自锁定 SOP 版本，观察为用户观察', () => {

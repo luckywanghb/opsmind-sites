@@ -10,7 +10,7 @@ import {
   handoffToPlainText,
   renderHandoffGeneratedMessage,
 } from '../../lib/agent/handoff/render';
-import type { EvidenceItem, HandoffDocument } from '../../lib/agent/types';
+import type { EvidenceItem, HandoffDocument, PriorEvidenceRecord } from '../../lib/agent/types';
 
 const NOW = '2026-09-13T08:00:00.000Z';
 
@@ -47,6 +47,32 @@ function document(): HandoffDocument {
     threadId: 'thread-h1',
     now: NOW,
     handoffId: 'handoff-test',
+  });
+}
+
+function priorRunDocument(): HandoffDocument {
+  return buildHandoffDocument({
+    summary: parseHandoffSummary({
+      problem_description: '后续轮次生成交接材料。',
+      impact_objects: ['U10023'],
+      confirmed_facts: [{ statement: '上一轮查询确认权限不足。', evidence_id: 'P1', source: 'SYSTEM' }],
+      unknowns: [],
+      suggested_next_steps: ['由接手人继续处理。'],
+    }),
+    session: null,
+    evidenceItems: [],
+    priorEvidence: [{
+      evidenceId: 'E1',
+      runId: 'run-1',
+      source: 'permission_query',
+      summary: '上一轮权限查询',
+      keyFields: { user_id: 'U10023' },
+      timestamp: NOW,
+    } satisfies PriorEvidenceRecord],
+    runId: 'run-n',
+    threadId: 'thread-h1',
+    now: NOW,
+    handoffId: 'handoff-prior-test',
   });
 }
 
@@ -94,4 +120,12 @@ void test('生成回执：只表达已生成交接材料，引导补充与导出
   assert.match(message, /已生成交接材料/);
   assert.match(message, /未提交给任何外部渠道/);
   assertNoSubmittedClaim(message);
+});
+
+void test('前序 Run 证据：纯文本与 Markdown 导出均标注前序轮次', () => {
+  const prior = priorRunDocument();
+  const text = handoffToPlainText(prior);
+  const md = handoffToMarkdown(prior);
+  assert.match(text, /系统证据（前序轮次） · 证据 E1 · Run run-1/);
+  assert.match(md, /来源：系统证据（前序轮次） · 证据 E1 · Run run-1/);
 });

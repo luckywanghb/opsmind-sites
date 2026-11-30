@@ -221,6 +221,7 @@ const RESULT_STATUS_LABELS: Record<string, string> = {
 // Values outside this known set remain unchanged.
 const WORK_ORDER_STATUS_LABELS: Record<string, string> = {
   APPROVING: '审批中',
+  PENDING: '待受理',
   IN_PROGRESS: '处理中',
   PENDING_ACCEPTANCE: '待验收',
   REOPENED: '已重新打开',

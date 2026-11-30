@@ -20,6 +20,9 @@ import {
 } from '@/lib/config/contracts';
 import {
   createInitialState,
+  jsonBytes,
+  MAX_PRIOR_EVIDENCE_BYTES,
+  MAX_PRIOR_EVIDENCE_ITEMS,
   type ActionDecisionOutput,
   type ConversationStatus,
   type GroundedTerminalMode,
@@ -29,6 +32,7 @@ import {
   STRUCTURED_FAILURE_CATEGORIES,
   type OpsAgentState,
   type OwnerIdentity,
+  type PriorEvidenceRecord,
   type RecentCheckpoint,
   type RequestUnderstandingOutput,
   type RunRecord,
@@ -42,6 +46,7 @@ import {
   type RunRepository,
 } from '@/lib/server/persistence/contracts';
 import { MAX_RUN_PROGRESS_EVENTS_BYTES, RUN_PROGRESS_EVENTS_METADATA_KEY } from '@/lib/server/persistence/contracts';
+import type { SimulatedWorkOrderRepository } from '@/lib/server/persistence/work-orders';
 import type { ConfigRepository, FeedbackRepository } from './config';
 import { BUILTIN_CONFIG_VERSION_ID } from './config/defaults';
 import type { ChatInput } from './api';
@@ -63,6 +68,7 @@ export interface SiteRepositories {
   runs: RunRepository;
   config?: ConfigRepository;
   feedback?: FeedbackRepository;
+  workOrders?: SimulatedWorkOrderRepository;
 }
 
 export interface ExecuteChatHooks {
@@ -73,6 +79,7 @@ export interface ExecuteChatHooks {
 export interface RuntimeBuildOptions {
   preview?: boolean;
   draftRevision?: number | null;
+  ownerUserId?: string;
 }
 
 export interface SiteRuntime {
@@ -123,11 +130,30 @@ export function buildSiteRuntime(
   configuration?: ConfigSnapshot,
   options: RuntimeBuildOptions = {},
 ): SiteRuntime {
+  const { workOrders } = repositories;
+  const { ownerUserId } = options;
   return {
     gateway: buildProductionGateway(environment, configuration?.routes),
-    toolRegistry: configuration
-      ? new ToolRegistry(defaultToolRegistrations({ knowledgeDocuments: configuration.knowledgeDocuments }))
-      : new ToolRegistry(),
+    toolRegistry: new ToolRegistry(defaultToolRegistrations({
+      knowledgeDocuments: configuration?.knowledgeDocuments,
+      lookupWorkOrder: workOrders && ownerUserId && !options.preview
+        ? async (workOrderId) => {
+            const workOrder = await workOrders.getById({ ownerUserId, workOrderId });
+            if (!workOrder) return null;
+            return {
+              result_status: 'found',
+              work_order_id: workOrder.workOrderId,
+              status: workOrder.status,
+              current_node: workOrder.currentNode,
+              current_handler: workOrder.currentHandler,
+              waiting_hours: workOrder.status === 'CLOSED'
+                ? 0
+                : Math.floor(durationMs(workOrder.createdAt) / 3_600_000),
+              abnormal: false,
+            };
+          }
+        : undefined,
+    })),
     repositories,
     environment,
     configuration,
@@ -207,8 +233,47 @@ function scalarEntities(value: JsonObject): Record<string, string | number | boo
   return result;
 }
 
+function compactPriorEvidence(
+  prior: PriorEvidenceRecord[],
+): PriorEvidenceRecord[] {
+  // Replacing a key after deleting it keeps the surviving records ordered by
+  // recency. The tail is therefore the newest evidence and the head is safe
+  // to discard when either bounded budget is exceeded.
+  const latestByKey = new Map<string, PriorEvidenceRecord>();
+  for (const item of prior) {
+    const key = `${item.runId}:${item.evidenceId}`;
+    latestByKey.delete(key);
+    latestByKey.set(key, item);
+  }
+  const compacted = [...latestByKey.values()];
+  while (
+    compacted.length > MAX_PRIOR_EVIDENCE_ITEMS ||
+    jsonBytes(compacted) > MAX_PRIOR_EVIDENCE_BYTES
+  ) {
+    compacted.shift();
+  }
+  return compacted;
+}
+
 export function checkpointFromState(state: OpsAgentState, lease: ConversationLease): RecentCheckpoint {
   const summaryParts = [state.understanding.primaryIntent, state.understanding.requestType, state.understanding.symptom].filter((item): item is string => Boolean(item));
+  const currentPriorEvidence: PriorEvidenceRecord[] = state.evidence.items.flatMap((item) => {
+    const evidenceId = typeof item.evidenceId === 'string' ? item.evidenceId.trim() : '';
+    return evidenceId
+      ? [{
+          evidenceId,
+          runId: lease.runId,
+          source: item.source,
+          summary: item.summary,
+          keyFields: item.keyFields,
+          timestamp: item.timestamp,
+        }]
+      : [];
+  });
+  const priorEvidence = compactPriorEvidence([
+    ...(state.evidence.prior ?? []),
+    ...currentPriorEvidence,
+  ]);
   return {
     threadId: lease.threadId,
     revision: lease.revision + 1,
@@ -223,6 +288,7 @@ export function checkpointFromState(state: OpsAgentState, lease: ConversationLea
     importantEntities: { ...state.conversation.importantEntities, ...scalarEntities(state.understanding.entities) },
     lastAssistantMessage: state.conversation.lastAssistantMessage ? state.conversation.lastAssistantMessage.slice(-2_000) : null,
     latestRunId: lease.runId,
+    ...(priorEvidence.length > 0 ? { priorEvidence } : {}),
     troubleshooting: state.troubleshooting
       ? serializeTroubleshootingState(state.troubleshooting)
       : null,

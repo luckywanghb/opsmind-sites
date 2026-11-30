@@ -17,6 +17,8 @@ export const MAX_SOURCE_CONTEXT_LENGTH = 512;
 export const RECENT_TURN_LIMIT = 6;
 export const MAX_EVIDENCE_ITEMS = 50;
 export const MAX_EVIDENCE_BYTES = 64 * 1024;
+export const MAX_PRIOR_EVIDENCE_ITEMS = 12;
+export const MAX_PRIOR_EVIDENCE_BYTES = 24 * 1024;
 export const MAX_EVIDENCE_STRING_LENGTH = 2_000;
 export const MAX_LOOP_ROUNDS = 8;
 export const MAX_TOOL_CALLS = 12;
@@ -350,8 +352,24 @@ export interface EvidenceItem {
   timestamp: string;
 }
 
+/**
+ * Compact evidence projection carried across conversation runs.  Prior
+ * evidence is context for a later handoff only; it is not current-run
+ * grounding evidence for ordinary replies.
+ */
+export interface PriorEvidenceRecord {
+  evidenceId: string;
+  runId: string;
+  source: string;
+  summary: string;
+  keyFields: JsonObject;
+  timestamp: string;
+}
+
 export interface EvidenceState {
   items: EvidenceItem[];
+  /** Evidence from completed earlier runs, when a checkpoint supplied it. */
+  prior?: PriorEvidenceRecord[];
 }
 
 export interface DecisionState {
@@ -616,6 +634,8 @@ export interface RecentCheckpoint {
   importantEntities: Record<string, string | number | boolean>;
   lastAssistantMessage: string | null;
   latestRunId: string | null;
+  /** Compact evidence projections from preceding runs, when present. */
+  priorEvidence?: PriorEvidenceRecord[];
   /** MVP2.0: persisted troubleshooting session (null when no session exists). */
   troubleshooting: TroubleshootingState | null;
   /** MVP2.1: 结构化交接材料（随会话持久化，刷新后仍可见；无则 null）。 */
@@ -794,7 +814,12 @@ export function createInitialState(input: {
       confirmed: [...(checkpoint?.confirmedFacts ?? [])],
       unresolvedQuestions: [...(checkpoint?.unresolvedQuestions ?? [])],
     },
-    evidence: { items: [] },
+    evidence: {
+      items: [],
+      // The array is intentionally copied so a run cannot mutate the
+      // checkpoint-owned collection while graph nodes update current evidence.
+      prior: [...(checkpoint?.priorEvidence ?? [])],
+    },
     decision: { action: null, goal: null, rationale: null },
     tool: {
       selectedTool: null,

@@ -5,11 +5,19 @@ import {
   buildHandoffDocument,
   parseHandoffSummary,
 } from '../../lib/agent/handoff/build';
-import type { EvidenceItem, HandoffDocument, RecentCheckpoint } from '../../lib/agent/types';
+import {
+  MAX_PRIOR_EVIDENCE_BYTES,
+  MAX_PRIOR_EVIDENCE_ITEMS,
+  type EvidenceItem,
+  type HandoffDocument,
+  type PriorEvidenceRecord,
+  type RecentCheckpoint,
+} from '../../lib/agent/types';
 import {
   canonicalCheckpoint,
   canonicalHandoffDocument,
   canonicalRun,
+  parseStoredJson,
 } from '../../lib/server/persistence/validation';
 import { ConversationDataIntegrityError } from '../../lib/server/persistence/errors';
 
@@ -65,6 +73,21 @@ function checkpoint(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
+function priorRecord(overrides: Partial<PriorEvidenceRecord> = {}): PriorEvidenceRecord {
+  return {
+    evidenceId: 'E1',
+    runId: 'run-1',
+    source: 'log_query',
+    summary: '日志查询结果',
+    keyFields: {
+      system_id: 'SYS-1',
+      entries: [{ timestamp: NOW, level: 'ERROR', message: 'timeout' }],
+    },
+    timestamp: NOW,
+    ...overrides,
+  };
+}
+
 void test('checkpoint 带交接材料：往返保持完整（含来源装订与用户补充）', () => {
   const withSupplement = {
     ...document(),
@@ -88,6 +111,40 @@ void test('checkpoint 带交接材料：往返保持完整（含来源装订与�
 void test('旧 checkpoint 无 handoff 字段：兼容为 null', () => {
   const parsed = canonicalCheckpoint(checkpoint());
   assert.equal(parsed.handoff, null);
+  assert.equal(parsed.priorEvidence, undefined);
+});
+
+void test('前序证据 checkpoint：roundtrip 保持 log-shaped keyFields，null/旧记录兼容', () => {
+  const source = checkpoint({ priorEvidence: [priorRecord()] });
+  const parsedStored = parseStoredJson(JSON.stringify(source), 'checkpoint_json');
+  const first = canonicalCheckpoint(parsedStored);
+  const second = canonicalCheckpoint(JSON.parse(JSON.stringify(first)) as RecentCheckpoint);
+  assert.deepEqual(second.priorEvidence, [priorRecord()]);
+  assert.equal(canonicalCheckpoint(checkpoint({ priorEvidence: null })).priorEvidence, undefined);
+});
+
+void test('前序证据 checkpoint：缺字段、坏类型、超出条数或 UTF-8 字节预算均 fail closed', () => {
+  const malformed = { ...priorRecord(), summary: null };
+  assert.throws(
+    () => canonicalCheckpoint(checkpoint({ priorEvidence: [malformed] })),
+    ConversationDataIntegrityError,
+  );
+  assert.throws(
+    () => canonicalCheckpoint(checkpoint({ priorEvidence: [{ ...priorRecord(), keyFields: { bad: Number.NaN } }] })),
+    ConversationDataIntegrityError,
+  );
+  assert.throws(
+    () => canonicalCheckpoint(checkpoint({ priorEvidence: Array.from({ length: MAX_PRIOR_EVIDENCE_ITEMS + 1 }, (_, index) => priorRecord({ evidenceId: `E${index + 1}` })) })),
+    ConversationDataIntegrityError,
+  );
+  const oversized = Array.from(
+    { length: MAX_PRIOR_EVIDENCE_ITEMS },
+    (_, index) => priorRecord({ evidenceId: `E${index + 1}`, keyFields: { detail: '字'.repeat(Math.ceil(MAX_PRIOR_EVIDENCE_BYTES / 3)) } }),
+  );
+  assert.throws(
+    () => canonicalCheckpoint(checkpoint({ priorEvidence: oversized })),
+    ConversationDataIntegrityError,
+  );
 });
 
 void test('交接材料损坏：fail closed（数据完整性错误）', () => {

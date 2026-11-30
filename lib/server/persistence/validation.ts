@@ -6,6 +6,8 @@ import {
   MAX_EVIDENCE_BYTES,
   MAX_EVIDENCE_ITEMS,
   MAX_EVIDENCE_STRING_LENGTH,
+  MAX_PRIOR_EVIDENCE_BYTES,
+  MAX_PRIOR_EVIDENCE_ITEMS,
   MAX_HANDOFF_FACT_LENGTH,
   MAX_HANDOFF_IMPACT_OBJECTS,
   MAX_HANDOFF_ITEMS,
@@ -28,6 +30,7 @@ import {
   type HandoffState,
   type HandoffStepRecord,
   type HandoffUserSupplement,
+  type PriorEvidenceRecord,
   type JsonObject,
   type JsonValue,
   type RecentCheckpoint,
@@ -135,7 +138,17 @@ export function parseStoredJson(value: unknown, field: string): unknown {
   } catch {
     failConversation(`${field} is not valid JSON`);
   }
-  if (!isFiniteJsonValue(parsed)) {
+  // Prior evidence has its own typed count/byte/depth validation in
+  // canonicalCheckpoint.  Exclude only that top-level subtree from the
+  // generic snapshot depth walk so compact log payloads can retain their
+  // legitimate nested entries without weakening validation elsewhere.
+  let bounded = parsed;
+  if (field === 'checkpoint_json' && isObject(parsed)) {
+    const checkpoint = { ...parsed };
+    if (Object.hasOwn(checkpoint, 'priorEvidence')) checkpoint.priorEvidence = null;
+    bounded = checkpoint;
+  }
+  if (!isFiniteJsonValue(bounded)) {
     failConversation(`${field} is not a bounded finite JSON value`);
   }
   return parsed;
@@ -280,6 +293,66 @@ function scalarEntityMap(
   return result;
 }
 
+function canonicalPriorEvidenceRecord(
+  value: unknown,
+  index: number,
+): PriorEvidenceRecord {
+  if (!isObject(value)) {
+    throw new Error(`checkpoint.priorEvidence[${index}] is not an object`);
+  }
+  return {
+    evidenceId: requiredString(
+      value.evidenceId,
+      `checkpoint.priorEvidence[${index}].evidenceId`,
+      64,
+      { trim: true },
+    ),
+    runId: requiredString(
+      value.runId,
+      `checkpoint.priorEvidence[${index}].runId`,
+      MAX_CONVERSATION_ID_LENGTH,
+      { trim: true },
+    ),
+    source: requiredString(
+      value.source,
+      `checkpoint.priorEvidence[${index}].source`,
+      MAX_SOURCE_NAME_LENGTH,
+      { trim: true },
+    ),
+    summary: requiredString(
+      value.summary,
+      `checkpoint.priorEvidence[${index}].summary`,
+      MAX_EVIDENCE_STRING_LENGTH,
+    ),
+    keyFields: finiteObject(
+      value.keyFields,
+      `checkpoint.priorEvidence[${index}].keyFields`,
+    ),
+    timestamp: timestamp(
+      value.timestamp,
+      `checkpoint.priorEvidence[${index}].timestamp`,
+    ),
+  };
+}
+
+function canonicalPriorEvidence(value: unknown): PriorEvidenceRecord[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_PRIOR_EVIDENCE_ITEMS) {
+    throw new Error('checkpoint.priorEvidence is not a bounded array');
+  }
+  if (jsonByteLength(value) > MAX_PRIOR_EVIDENCE_BYTES) {
+    throw new Error('checkpoint.priorEvidence exceeds its size budget');
+  }
+  const records: PriorEvidenceRecord[] = [];
+  for (const [index, entry] of value.entries()) {
+    records.push(canonicalPriorEvidenceRecord(entry, index));
+  }
+  if (jsonByteLength(records) > MAX_PRIOR_EVIDENCE_BYTES) {
+    throw new Error('checkpoint.priorEvidence exceeds its size budget');
+  }
+  return records;
+}
+
 export function canonicalSourceContext(
   value: unknown,
   ownerUserId: string,
@@ -315,6 +388,12 @@ export function canonicalCheckpoint(value: unknown): RecentCheckpoint {
     MAX_CONVERSATION_IDENTITY_LENGTH,
     { trim: true },
   );
+  let parsedPriorEvidence: PriorEvidenceRecord[] | undefined;
+  try {
+    parsedPriorEvidence = canonicalPriorEvidence(value.priorEvidence);
+  } catch {
+    failConversation('checkpoint.priorEvidence failed typed validation');
+  }
   const checkpoint: RecentCheckpoint = {
     threadId: requiredString(
       value.threadId ?? value.thread_id,
@@ -376,6 +455,7 @@ export function canonicalCheckpoint(value: unknown): RecentCheckpoint {
       MAX_CONVERSATION_ID_LENGTH,
       { trim: true },
     ),
+    ...(Array.isArray(parsedPriorEvidence) ? { priorEvidence: parsedPriorEvidence } : {}),
     troubleshooting: canonicalTroubleshooting(value.troubleshooting),
     handoff: canonicalCheckpointHandoff(value.handoff),
     updatedAt: timestamp(

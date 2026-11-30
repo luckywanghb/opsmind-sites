@@ -14,6 +14,7 @@ import type {
   ConversationTurnRecord,
   RunRecordSummary,
 } from './persistence/contracts';
+import type { SimulatedWorkOrderRecord } from './persistence/work-orders';
 
 function evidence(item: EvidenceItem): Record<string, unknown> {
   return {
@@ -58,6 +59,21 @@ export function publicHandoff(
     unknowns: value.unknowns,
     suggested_next_steps: value.suggestedNextSteps,
     user_supplement: value.userSupplement,
+  };
+}
+
+export function publicSimulatedWorkOrder(value: SimulatedWorkOrderRecord) {
+  return {
+    work_order_id: value.workOrderId,
+    thread_id: value.threadId,
+    handoff_id: value.handoffId,
+    status: value.status,
+    current_node: value.currentNode,
+    current_handler: value.currentHandler,
+    problem_summary: value.problemSummary,
+    impact_objects: value.impactObjects,
+    created_at: value.createdAt,
+    updated_at: value.updatedAt,
   };
 }
 

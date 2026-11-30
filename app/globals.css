@@ -878,8 +878,8 @@ summary:focus-visible {
    ========================================================================== */
 
 .opsmind-empty-conversation {
-  width: min(42rem, calc(100% - 2rem));
-  margin: clamp(1.75rem, 6.5vh, 4.25rem) auto 2.5rem;
+  width: min(46rem, calc(100% - 2rem));
+  margin: clamp(1.5rem, 5vh, 3.5rem) auto 2.5rem;
   text-align: center;
   animation: opsmind-rise 300ms ease-out both;
 }
@@ -919,9 +919,142 @@ summary:focus-visible {
   line-height: 1.65;
 }
 
+.opsmind-featured-cases {
+  width: min(44rem, 100%);
+  margin: 1.5rem auto 0;
+  text-align: left;
+}
+
+.opsmind-featured-cases__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.375rem 0.75rem;
+  margin-bottom: 0.625rem;
+  padding: 0 0.125rem;
+}
+
+.opsmind-featured-cases__kicker {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.opsmind-featured-cases__header span {
+  color: var(--ink-muted);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.opsmind-featured-cases__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 640px) {
+  .opsmind-featured-cases__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.opsmind-featured-case {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.375rem;
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  background: var(--surface);
+  padding: 0.9375rem 1rem;
+  box-shadow: var(--shadow-sm);
+  color: var(--foreground);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.opsmind-featured-case:hover {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  transform: translateY(-1px);
+}
+
+.opsmind-featured-case:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.opsmind-featured-case__head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.opsmind-featured-case__badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--primary-border);
+  border-radius: 999px;
+  background: var(--primary-soft);
+  padding: 0.125rem 0.5rem;
+  color: var(--primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.opsmind-featured-case__arrow {
+  flex: 0 0 auto;
+  color: var(--ink-subtle);
+  transition:
+    transform 140ms ease,
+    color 140ms ease;
+}
+
+.opsmind-featured-case:hover .opsmind-featured-case__arrow {
+  color: var(--primary);
+  transform: translateX(2px);
+}
+
+.opsmind-featured-case__title {
+  color: var(--foreground);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.opsmind-featured-case__summary {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.opsmind-featured-case__clues {
+  width: 100%;
+  margin: auto 0 0;
+  padding-top: 0.4375rem;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+  font-family: var(--font-ui-mono);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .opsmind-prompt-carousel {
-  width: min(40rem, 100%);
-  margin: 1.75rem auto 0;
+  width: min(44rem, 100%);
+  margin: 1.125rem auto 0;
   border: 1px solid var(--border);
   border-radius: 0.875rem;
   background: var(--surface);
@@ -1905,6 +2038,167 @@ summary:focus-visible {
   margin: 0.5rem 0 0;
   color: var(--tone-danger);
   font-size: 0.8125rem;
+}
+
+.opsmind-handoffcard__section--workorder {
+  border-top: 1px dashed var(--border);
+  padding-top: 0.875rem;
+}
+
+.opsmind-handoffcard__workorder-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.opsmind-handoffcard__confirm {
+  margin-top: 0.5rem;
+  border: 1px solid var(--primary-border);
+  border-radius: 0.625rem;
+  background: var(--primary-soft);
+  padding: 0.75rem 0.875rem;
+}
+
+.opsmind-handoffcard__confirm-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.opsmind-handoffcard__confirm-summary {
+  margin: 0.3125rem 0 0;
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.opsmind-handoffcard__confirm-hint {
+  margin: 0.4375rem 0 0;
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.opsmind-handoffcard__confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.625rem;
+}
+
+.opsmind-workorder-card {
+  margin-top: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--surface-subtle);
+  padding: 0.8125rem 0.9375rem;
+}
+
+.opsmind-workorder-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.opsmind-workorder-card__id-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  color: var(--foreground);
+}
+
+.opsmind-workorder-card__id-group code {
+  font-family: var(--font-ui-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.opsmind-workorder-card__copy {
+  height: 1.625rem;
+  padding: 0 0.4375rem;
+  font-size: 0.75rem;
+}
+
+.opsmind-workorder-card__status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.125rem 0.5625rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.opsmind-workorder-card__status.is-pending {
+  background: var(--tone-warning-bg);
+  color: var(--tone-warning);
+}
+
+.opsmind-workorder-card__status.is-progress {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.opsmind-workorder-card__status.is-acceptance {
+  background: var(--tone-handoff-bg);
+  color: var(--tone-handoff);
+}
+
+.opsmind-workorder-card__status.is-closed {
+  background: var(--tone-success-bg);
+  color: var(--tone-success);
+}
+
+.opsmind-workorder-card__meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem 0.75rem;
+  margin: 0.625rem 0 0;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 640px) {
+  .opsmind-workorder-card__meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.opsmind-workorder-card__meta dt {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+}
+
+.opsmind-workorder-card__meta dd {
+  margin: 0.125rem 0 0;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.opsmind-workorder-card__note {
+  margin: 0.5625rem 0 0;
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.opsmind-workorder-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.6875rem;
+}
+
+.opsmind-workorder-card__done {
+  color: var(--tone-success);
+  font-size: 0.8125rem;
+  font-weight: 500;
 }
 
 /* ==========================================================================

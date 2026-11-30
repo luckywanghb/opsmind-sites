@@ -515,11 +515,21 @@ export function sopDecisionMessages(state: OpsAgentState, prompts?: Partial<Conf
 
 /**
  * MVP2.1 结构化交接摘要（HANDOFF_GENERATION 的扩展形态）。输入为排查会话
- * 记录 + 当次 Run 证据清单 + 对话摘要；模型只产出问题描述/影响对象/事实
- * 陈述/未知项/建议下一步，来源装订与结构校验全部由代码负责。
+ * 记录 + 当次 Run 证据清单 + 显式传入的前序 Run 证据 + 对话摘要；模型只
+ * 产出问题描述/影响对象/事实陈述/未知项/建议下一步，来源装订与结构校验
+ * 全部由代码负责。
  */
 export function handoffSummaryMessages(state: OpsAgentState, prompts?: Partial<ConfigPromptMap>): ModelMessage[] {
   const session = state.troubleshooting;
+  const priorRunEvidence = (state.evidence.prior ?? []).map((item, index) => ({
+    ref_id: `P${index + 1}`,
+    evidence_id: item.evidenceId,
+    run_id: item.runId,
+    source: item.source,
+    summary: item.summary,
+    key_fields: item.keyFields,
+    timestamp: item.timestamp,
+  }));
   let sessionRecord: Record<string, unknown> | null = null;
   if (session) {
     const doc = resolveSopDocument(session.sopDocumentId, session.sopVersion);
@@ -568,6 +578,7 @@ export function handoffSummaryMessages(state: OpsAgentState, prompts?: Partial<C
           summary: item.summary,
           key_fields: item.keyFields,
         })),
+        prior_run_evidence: priorRunEvidence,
         output_shape: {
           problem_description: 'short string',
           impact_objects: 'bounded string array',
@@ -586,8 +597,8 @@ export function handoffSummaryMessages(state: OpsAgentState, prompts?: Partial<C
           'problem_description: one paragraph describing what the problem is and what has been done so far.',
           'impact_objects: short identifiers only (system / work order / incident / user ids mentioned in the conversation or evidence), at most 10, no prose.',
           'confirmed_facts: at most 20 items; each statement is one concrete fact.',
-          'For each fact, source is exactly SYSTEM when it is backed by current_run_evidence, otherwise USER for user-supplied observations; evidence_id must be copied verbatim from current_run_evidence when source is SYSTEM and must be null otherwise.',
-          'Never cite an evidence_id that is not listed in current_run_evidence; when unsure, use source USER with evidence_id null.',
+          'For each fact, source is exactly SYSTEM when it is backed by current_run_evidence or prior_run_evidence, otherwise USER for user-supplied observations; evidence_id must be copied verbatim from the listed ref_id/evidence_id when source is SYSTEM and must be null for USER.',
+          'Valid SYSTEM evidence_id values are exactly the listed current-run E references and prior-run P references (P1..Pn); never fabricate, rename, or infer a reference that is not listed. For a prior-run fact, copy prior_run_evidence.ref_id (for example P1) into evidence_id; code will bind it back to the original evidence and Run. When unsure, use source USER with evidence_id null.',
           'User observations and user claims must never be presented as system-verified facts.',
           'unknowns: what is still unconfirmed or missing; do not pad with guesses.',
           'Facts derived from log_query evidence must mention the query conditions (system and time range) inside the statement so the receiver can reproduce the lookup; a log gap is never proof that nothing abnormal happened, and time overlap with an incident only shows correlation, never root cause.',

@@ -2,12 +2,22 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
+import { normalizeSimulatedWorkOrder } from '../../lib/ui-api';
+
 const chatSourceUrl = new URL(
   '../../components/opsmind/ChatWorkspace.tsx',
   import.meta.url,
 );
 const settingsSourceUrl = new URL(
   '../../components/settings/SettingsWorkspace.tsx',
+  import.meta.url,
+);
+const runInspectorSourceUrl = new URL(
+  '../../components/opsmind/RunInspector.tsx',
+  import.meta.url,
+);
+const handoffPanelSourceUrl = new URL(
+  '../../components/opsmind/HandoffPanel.tsx',
   import.meta.url,
 );
 
@@ -78,4 +88,63 @@ void test('settings sub-navigation keeps client draft state while exposing brows
   assert.match(source, /配置试验与 A \/ B\s+比较为只读预览/u);
   assert.doesNotMatch(source, /暂缓开放/u);
   assert.match(source, /普通运行会使用当前已发布配置/u);
+});
+
+void test('featured demo cards, missing UI labels, and prior-run handoff badge are wired', async () => {
+  const [chat, settings, inspector, handoff] = await Promise.all([
+    readSource(chatSourceUrl),
+    readSource(settingsSourceUrl),
+    readSource(runInspectorSourceUrl),
+    readSource(handoffPanelSourceUrl),
+  ]);
+
+  assert.match(chat, /const FEATURED_DEMO_CASES: readonly FeaturedDemoCase\[\]/u);
+  assert.match(chat, /className="opsmind-featured-cases"/u);
+  assert.match(chat, /onClick=\{\(\) => onPrompt\(item\.query\)\}/u);
+  assert.match(settings, /SOP_STEP_DECISION:\s*'排查步骤决策'/u);
+  assert.match(inspector, /SOP_GUIDE:\s*'分步排查'/u);
+  assert.match(handoff, /系统证据（前序轮次）/u);
+});
+
+void test('simulated work order client normalizer and HandoffPanel HITL flow are wired', async () => {
+  const parsed = normalizeSimulatedWorkOrder({
+    work_order_id: 'WO-SIM-4F8A2C',
+    thread_id: 'thread-1',
+    handoff_id: 'handoff-1',
+    status: 'PENDING',
+    current_node: '值班台待分派',
+    current_handler: 'U-ONCALL-01',
+    problem_summary: '台账导出失败',
+    impact_objects: ['U10023', 'EquipFlow'],
+    created_at: '2026-11-29T04:30:00.000Z',
+    updated_at: '2026-11-29T04:30:00.000Z',
+  });
+  assert.deepEqual(parsed, {
+    workOrderId: 'WO-SIM-4F8A2C',
+    threadId: 'thread-1',
+    handoffId: 'handoff-1',
+    status: 'PENDING',
+    currentNode: '值班台待分派',
+    currentHandler: 'U-ONCALL-01',
+    problemSummary: '台账导出失败',
+    impactObjects: ['U10023', 'EquipFlow'],
+    createdAt: '2026-11-29T04:30:00.000Z',
+    updatedAt: '2026-11-29T04:30:00.000Z',
+  });
+  assert.equal(normalizeSimulatedWorkOrder(null), null);
+  assert.equal(normalizeSimulatedWorkOrder({ status: 'PENDING' }), null);
+
+  const [chat, handoff] = await Promise.all([
+    readSource(chatSourceUrl),
+    readSource(handoffPanelSourceUrl),
+  ]);
+  assert.match(handoff, /创建模拟工单/u);
+  assert.match(handoff, /确认提交模拟工单/u);
+  assert.match(handoff, /`wo-\$\{handoff\.handoffId\}`/u);
+  assert.match(handoff, /transitionWorkOrder\('IN_PROGRESS'\)/u);
+  assert.match(handoff, /transitionWorkOrder\('PENDING_ACCEPTANCE'\)/u);
+  assert.match(handoff, /transitionWorkOrder\('CLOSED'\)/u);
+  assert.match(handoff, /在对话中查此工单/u);
+  assert.match(chat, /workOrder=\{simulatedWorkOrder\}/u);
+  assert.match(chat, /onQueryWorkOrder=\{\(prompt\) => \{/u);
 });
